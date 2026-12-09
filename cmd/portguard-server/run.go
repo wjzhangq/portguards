@@ -20,6 +20,7 @@ import (
 	"github.com/wjzhangq/portguards/internal/selfservice"
 	"github.com/wjzhangq/portguards/internal/store"
 	"github.com/wjzhangq/portguards/internal/version"
+	"github.com/wjzhangq/portguards/internal/webui"
 )
 
 func setupLogging(level string) {
@@ -69,6 +70,7 @@ func run(cfg *config.Config) error {
 		Self: self, OnUserDeleted: self.RevokeUser, OnClientTokenBlocked: h.CloseToken})
 	mux.Handle("/api/web/", ws.Handler())
 	mux.Handle("/api/v1/", ws.APIHandler())
+	mux.Handle("/", webui.Handler())
 
 	srv := &http.Server{Addr: cfg.Listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
