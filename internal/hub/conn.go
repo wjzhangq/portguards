@@ -195,3 +195,7 @@ func (c *Conn) heartbeat() {
 		}
 	}
 }
+
+// SetOfflineReason records why the client is about to disconnect. It must be
+// called from the connection's worker (e.g. inside OnReport).
+func (c *Conn) SetOfflineReason(r string) { c.offlineReason = r }

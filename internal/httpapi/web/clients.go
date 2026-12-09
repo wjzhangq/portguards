@@ -118,6 +118,7 @@ func (s *Server) patchClient(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 	var in struct {
 		Remark      *string `json:"remark"`
 		SelfService *bool   `json:"self_service"`
+		ClearAlert  bool    `json:"clear_alert"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
@@ -131,6 +132,9 @@ func (s *Server) patchClient(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 	}
 	if in.SelfService != nil {
 		f["self_service"] = *in.SelfService
+	}
+	if in.ClearAlert {
+		f["alert"] = ""
 	}
 	if err := s.Store.UpdateClientFields(r.Context(), c.ID, f); err != nil {
 		return err

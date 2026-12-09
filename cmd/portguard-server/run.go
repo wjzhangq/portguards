@@ -16,6 +16,7 @@ import (
 	"github.com/wjzhangq/portguards/internal/httpapi/web"
 	"github.com/wjzhangq/portguards/internal/hub"
 	"github.com/wjzhangq/portguards/internal/realip"
+	"github.com/wjzhangq/portguards/internal/reports"
 	"github.com/wjzhangq/portguards/internal/store"
 	"github.com/wjzhangq/portguards/internal/version"
 )
@@ -53,6 +54,9 @@ func run(cfg *config.Config) error {
 	hubOpts.RealIP = rip.ClientIP
 	h := hub.New(st, al, hubOpts)
 	defer h.Shutdown()
+	rep := reports.New(st, al)
+	h.OnReport = rep.Hook
+	go rep.RunPurger(ctx, cfg.Stats.Retention.D())
 
 	mux := http.NewServeMux()
 	mux.Handle("/ws", h)

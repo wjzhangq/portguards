@@ -67,6 +67,9 @@ func (s *Server) routes() {
 	s.route("GET /api/web/clients/{id}/ports/{port}", admin, s.getPort)
 	s.route("POST /api/web/clients/{id}/cmd", admin, s.clientCmd)
 	s.route("PUT /api/web/clients/{id}/policy", admin, s.putPolicy)
+	s.route("GET /api/web/clients/{id}/stats", admin, s.clientStats)
+	s.route("GET /api/web/clients/{id}/samples", admin, s.clientSamples)
+	s.route("GET /api/web/audit", admin, s.listAudit)
 
 	s.route("GET /api/web/client-tokens", admin, s.listClientTokens)
 	s.route("POST /api/web/client-tokens", admin, s.createClientToken)
