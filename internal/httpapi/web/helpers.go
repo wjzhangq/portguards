@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 const maxBody = 1 << 20
@@ -77,3 +78,11 @@ func pathInt(r *http.Request, key string) (int, error) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// nullTime renders a zero time as JSON null.
+func nullTime(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t
+}

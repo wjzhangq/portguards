@@ -21,6 +21,11 @@ type Deps struct {
 	Audit  *audit.Logger
 	Auth   *auth.Service
 	RealIP *realip.Resolver
+
+	// OnUserDeleted revokes the user's self-service applications.
+	OnUserDeleted func(itcode string)
+	// OnClientTokenBlocked closes live connections using the token (4004).
+	OnClientTokenBlocked func(tokenID int64)
 }
 
 type Server struct {
@@ -46,6 +51,18 @@ func (s *Server) routes() {
 	s.route("POST /api/web/login/verify", public, s.loginVerify)
 	s.route("POST /api/web/logout", user, s.logout)
 	s.route("GET /api/web/me", user, s.me)
+
+	s.route("GET /api/web/users", admin, s.listUsers)
+	s.route("POST /api/web/users", admin, s.addUser)
+	s.route("PUT /api/web/users/{itcode}/admin", admin, s.setAdmin)
+	s.route("DELETE /api/web/users/{itcode}", admin, s.deleteUser)
+
+	s.route("GET /api/web/client-tokens", admin, s.listClientTokens)
+	s.route("POST /api/web/client-tokens", admin, s.createClientToken)
+	s.route("POST /api/web/client-tokens/{id}/status", admin, s.setClientTokenStatus)
+	s.route("GET /api/web/api-tokens", admin, s.listAPITokens)
+	s.route("POST /api/web/api-tokens", admin, s.createAPIToken)
+	s.route("POST /api/web/api-tokens/{id}/revoke", admin, s.revokeAPIToken)
 	s.mux.Handle("/api/web/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "接口不存在")
 	}))
