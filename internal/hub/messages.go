@@ -1,0 +1,114 @@
+// Package hub implements the server side of the portguard WebSocket
+// protocol (protocol.md v1): handshake, op merge, sync and commands.
+package hub
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"time"
+)
+
+const ProtocolVersion = 1
+
+// Close codes (protocol.md 4.4).
+const (
+	CloseHelloTimeout  = 4001
+	CloseReplaced      = 4003
+	CloseTokenRevoked  = 4004
+	CloseUnsupported   = 4008
+	CloseHeartbeat     = 4009
+	CloseIPConflict    = 4010
+	MaxFrameBytes      = 1 << 20
+	defaultStatsPeriod = 60
+)
+
+// Envelope is the common message wrapper (protocol.md 2).
+type Envelope struct {
+	Type    string          `json:"type"`
+	ID      string          `json:"id"`
+	ReplyTo string          `json:"reply_to,omitempty"`
+	TS      string          `json:"ts"`
+	Data    json.RawMessage `json:"data"`
+}
+
+type Hello struct {
+	Protocol       int             `json:"protocol"`
+	AgentVersion   string          `json:"agent_version"`
+	Hostname       string          `json:"hostname"`
+	ClientIP       string          `json:"client_ip"`
+	Interfaces     json.RawMessage `json:"interfaces"`
+	MachineID      string          `json:"machine_id"`
+	BootID         string          `json:"boot_id"`
+	Kernel         string          `json:"kernel"`
+	Revision       int64           `json:"revision"`
+	LastSeq        int64           `json:"last_seq"`
+	Capabilities   json.RawMessage `json:"capabilities"`
+	ProtectedPorts []int           `json:"protected_ports"`
+}
+
+type Welcome struct {
+	Protocol          int    `json:"protocol"`
+	ClientID          string `json:"client_id"`
+	AckedSeq          int64  `json:"acked_seq"`
+	StatsIntervalSecs int    `json:"stats_interval_secs"`
+	SnapshotRequired  bool   `json:"snapshot_required,omitempty"`
+}
+
+type Op struct {
+	Seq          int64           `json:"seq"`
+	At           string          `json:"at"`
+	Source       string          `json:"source"`
+	User         *string         `json:"user"`
+	BaseRevision int64           `json:"base_revision"`
+	Request      json.RawMessage `json:"request,omitempty"`
+	ExpiresAt    *time.Time      `json:"expires_at,omitempty"`
+	Policy       json.RawMessage `json:"policy,omitempty"`
+}
+
+type OpResult struct {
+	Seq      int64  `json:"seq"`
+	Accepted bool   `json:"accepted"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+type OpAck struct {
+	AckedSeq int64      `json:"acked_seq"`
+	Revision int64      `json:"revision"`
+	Results  []OpResult `json:"results"`
+}
+
+type SyncMsg struct {
+	Revision int64           `json:"revision"`
+	Policy   json.RawMessage `json:"policy"`
+}
+
+// Result is the body of sync_result and cmd_result.
+type Result struct {
+	OK       bool            `json:"ok"`
+	Revision int64           `json:"revision"`
+	Error    *ErrorObj       `json:"error,omitempty"`
+	Warnings []string        `json:"warnings,omitempty"`
+	Messages []string        `json:"messages,omitempty"`
+	Result   json.RawMessage `json:"result,omitempty"`
+}
+
+type ErrorObj struct {
+	Code           string `json:"code"`
+	Message        string `json:"message"`
+	Supported      []int  `json:"supported,omitempty"`
+	RetryAfterSecs int    `json:"retry_after_secs,omitempty"`
+}
+
+func (e *ErrorObj) Error() string { return e.Code + ": " + e.Message }
+
+func newID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }

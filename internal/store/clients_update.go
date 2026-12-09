@@ -15,7 +15,7 @@ var clientUpdatable = map[string]bool{
 	"machine_id": true, "hostname": true, "agent_version": true, "kernel": true, "interfaces": true,
 	"capabilities": true, "protected_ports": true, "token_id": true, "remote_addr": true, "remark": true,
 	"self_service": true, "policy": true, "revision": true, "applied_revision": true, "acked_seq": true,
-	"sync_error": true, "alert": true, "last_seen_at": true,
+	"sync_error": true, "alert": true, "last_seen_at": true, "has_policy": true, "offline_reason": true,
 }
 
 // UpdateClient rewrites every mutable column of c.
@@ -24,7 +24,7 @@ func (s *Store) UpdateClient(ctx context.Context, c *Client) error {
 	return affected(s.DB.ExecContext(ctx, `UPDATE clients SET client_ip=?, machine_id=?, hostname=?, agent_version=?,
 		kernel=?, interfaces=?, capabilities=?, protected_ports=?, token_id=?, remote_addr=?, remark=?,
 		self_service=?, policy=?, revision=?, applied_revision=?, acked_seq=?, sync_error=?, alert=?,
-		created_at=?, last_seen_at=? WHERE id=?`, append(a[1:], a[0])...))
+		created_at=?, last_seen_at=?, has_policy=?, offline_reason=? WHERE id=?`, append(a[1:], a[0])...))
 }
 
 // UpdateClientFields updates only the named columns, so concurrent writers

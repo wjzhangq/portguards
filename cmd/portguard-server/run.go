@@ -14,6 +14,7 @@ import (
 	"github.com/wjzhangq/portguards/internal/auth"
 	"github.com/wjzhangq/portguards/internal/config"
 	"github.com/wjzhangq/portguards/internal/httpapi/web"
+	"github.com/wjzhangq/portguards/internal/hub"
 	"github.com/wjzhangq/portguards/internal/realip"
 	"github.com/wjzhangq/portguards/internal/store"
 	"github.com/wjzhangq/portguards/internal/version"
@@ -48,8 +49,15 @@ func run(cfg *config.Config) error {
 	}
 	go authSvc.RunSweeper(ctx)
 
+	hubOpts := hub.DefaultOptions(cfg.Stats.ReportIntervalSecs)
+	hubOpts.RealIP = rip.ClientIP
+	h := hub.New(st, al, hubOpts)
+	defer h.Shutdown()
+
 	mux := http.NewServeMux()
-	mux.Handle("/api/web/", web.New(&web.Deps{Cfg: cfg, Store: st, Audit: al, Auth: authSvc, RealIP: rip}).Handler())
+	mux.Handle("/ws", h)
+	mux.Handle("/api/web/", web.New(&web.Deps{Cfg: cfg, Store: st, Audit: al, Auth: authSvc, RealIP: rip,
+		OnClientTokenBlocked: h.CloseToken}).Handler())
 
 	srv := &http.Server{Addr: cfg.Listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)

@@ -24,18 +24,20 @@ type Client struct {
 	Remark          string          `json:"remark"`
 	SelfService     bool            `json:"self_service"`
 	Policy          json.RawMessage `json:"policy"`
+	HasPolicy       bool            `json:"has_policy"`
 	Revision        int64           `json:"revision"`
 	AppliedRevision int64           `json:"applied_revision"`
 	AckedSeq        int64           `json:"acked_seq"`
 	SyncError       string          `json:"sync_error"`
 	Alert           string          `json:"alert"`
+	OfflineReason   string          `json:"offline_reason"`
 	CreatedAt       time.Time       `json:"created_at"`
 	LastSeenAt      time.Time       `json:"last_seen_at"`
 }
 
 const clientCols = `id, client_ip, machine_id, hostname, agent_version, kernel, interfaces, capabilities,
 	protected_ports, token_id, remote_addr, remark, self_service, policy, revision, applied_revision,
-	acked_seq, sync_error, alert, created_at, last_seen_at`
+	acked_seq, sync_error, alert, created_at, last_seen_at, has_policy, offline_reason`
 
 func scanClient(r scanner) (*Client, error) {
 	var c Client
@@ -44,7 +46,7 @@ func scanClient(r scanner) (*Client, error) {
 	var seen sql.NullInt64
 	if err := r.Scan(&c.ID, &c.ClientIP, &c.MachineID, &c.Hostname, &c.AgentVersion, &c.Kernel, &ifs, &caps,
 		&pp, &c.TokenID, &c.RemoteAddr, &c.Remark, &c.SelfService, &pol, &c.Revision, &c.AppliedRevision,
-		&c.AckedSeq, &c.SyncError, &c.Alert, &created, &seen); err != nil {
+		&c.AckedSeq, &c.SyncError, &c.Alert, &created, &seen, &c.HasPolicy, &c.OfflineReason); err != nil {
 		return nil, mapErr(err)
 	}
 	c.Interfaces, c.Capabilities, c.ProtectedPorts, c.Policy = []byte(ifs), []byte(caps), []byte(pp), []byte(pol)
@@ -80,7 +82,7 @@ func (s *Store) CreateClient(ctx context.Context, c *Client) error {
 		c.CreatedAt = time.Now().Truncate(time.Second)
 	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO clients (`+clientCols+`)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, c.args()...)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, c.args()...)
 	return mapErr(err)
 }
 
@@ -88,5 +90,5 @@ func (c *Client) args() []any {
 	return []any{c.ID, c.ClientIP, c.MachineID, c.Hostname, c.AgentVersion, c.Kernel,
 		orJSON(c.Interfaces, "[]"), orJSON(c.Capabilities, "{}"), orJSON(c.ProtectedPorts, "[]"),
 		c.TokenID, c.RemoteAddr, c.Remark, b2i(c.SelfService), orJSON(c.Policy, "{}"), c.Revision,
-		c.AppliedRevision, c.AckedSeq, c.SyncError, c.Alert, c.CreatedAt.Unix(), nt(c.LastSeenAt)}
+		c.AppliedRevision, c.AckedSeq, c.SyncError, c.Alert, c.CreatedAt.Unix(), nt(c.LastSeenAt), b2i(c.HasPolicy), c.OfflineReason}
 }

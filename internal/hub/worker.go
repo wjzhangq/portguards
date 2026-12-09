@@ -1,0 +1,55 @@
+package hub
+
+import (
+	"log/slog"
+	"time"
+)
+
+// worker processes client messages in order. Replies to server requests are
+// routed by readLoop directly, so the worker may block waiting for them.
+func (c *Conn) worker(ph *phase) {
+	if !ph.waiting() {
+		c.h.sync(c)
+	}
+	deadline := time.NewTimer(c.h.opts.ReplyTimeout)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-deadline.C:
+			if ph.waiting() {
+				slog.Warn("client did not finish op catch-up", "client_ip", c.hello.ClientIP)
+				c.closeWith(CloseHelloTimeout, "op catch-up timeout")
+				return
+			}
+		case env := <-c.work:
+			c.dispatch(ph, env)
+		}
+	}
+}
+
+func (c *Conn) dispatch(ph *phase, env Envelope) {
+	switch env.Type {
+	case "op":
+		needSync := c.h.handleOp(c, ph, env)
+		if ph.waiting() {
+			return
+		}
+		if needSync || ph.syncDue {
+			ph.syncDue = false
+			c.h.sync(c)
+		}
+	case "ports_report", "stats_report", "event":
+		if env.Type == "ports_report" {
+			c.stateMu.Lock()
+			c.ports = env.Data
+			c.stateMu.Unlock()
+		}
+		if c.h.OnReport != nil {
+			c.h.OnReport(c, env)
+		}
+	default:
+		// late replies and unknown types need no answer
+	}
+}

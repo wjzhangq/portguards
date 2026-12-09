@@ -32,7 +32,7 @@ func TestClients(t *testing.T) {
 	tokID, _ := s.CreateClientToken(ctx, "t", "h", "admin")
 	c := &Client{
 		ClientIP: "10.0.0.5", MachineID: "m1", Hostname: "web-01", TokenID: tokID,
-		Policy: []byte(`{"default_mode":"allow"}`), Revision: 42,
+		Policy: []byte(`{"default_mode":"allow"}`), Revision: 42, HasPolicy: true,
 		Interfaces: []byte(`[]`), Capabilities: []byte(`{}`), ProtectedPorts: []byte(`[22]`),
 	}
 	if err := s.CreateClient(ctx, c); err != nil {
@@ -55,12 +55,22 @@ func TestClients(t *testing.T) {
 	got.AckedSeq = 7
 	got.Remark = "db"
 	got.SelfService = true
+	got.HasPolicy = false
 	if err := s.UpdateClient(ctx, got); err != nil {
 		t.Fatal(err)
 	}
 	again, _ := s.ClientByID(ctx, c.ID)
-	if again.Hostname != "web-02" || again.Revision != 43 || again.AckedSeq != 7 || !again.SelfService || again.Remark != "db" {
+	if again.Hostname != "web-02" || again.Revision != 43 || again.AckedSeq != 7 || !again.SelfService || again.Remark != "db" || again.HasPolicy {
 		t.Fatalf("update lost: %+v", again)
+	}
+	if err := s.UpdateClientFields(ctx, c.ID, Fields{"has_policy": true, "revision": 50}); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ = s.ClientByID(ctx, c.ID); !again.HasPolicy || again.Revision != 50 {
+		t.Fatalf("fields update: %+v", again)
+	}
+	if err := s.UpdateClientFields(ctx, c.ID, Fields{"id": "x"}); err == nil {
+		t.Fatal("id must not be updatable")
 	}
 	list, _ := s.ListClients(ctx)
 	if len(list) != 1 {
