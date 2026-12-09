@@ -56,7 +56,7 @@ func run(cfg *config.Config) error {
 
 	mux := http.NewServeMux()
 	mux.Handle("/ws", h)
-	mux.Handle("/api/web/", web.New(&web.Deps{Cfg: cfg, Store: st, Audit: al, Auth: authSvc, RealIP: rip,
+	mux.Handle("/api/web/", web.New(&web.Deps{Cfg: cfg, Store: st, Audit: al, Auth: authSvc, RealIP: rip, Hub: h,
 		OnClientTokenBlocked: h.CloseToken}).Handler())
 
 	srv := &http.Server{Addr: cfg.Listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}

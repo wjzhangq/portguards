@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"mime"
@@ -86,3 +87,5 @@ func nullTime(t time.Time) any {
 	}
 	return t
 }
+
+func bytesReader(b []byte) *bytes.Reader { return bytes.NewReader(b) }

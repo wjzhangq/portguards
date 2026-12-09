@@ -11,10 +11,12 @@ import (
 	"regexp"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/wjzhangq/portguards/internal/audit"
 	"github.com/wjzhangq/portguards/internal/auth"
 	"github.com/wjzhangq/portguards/internal/config"
+	"github.com/wjzhangq/portguards/internal/hub"
 	"github.com/wjzhangq/portguards/internal/realip"
 	"github.com/wjzhangq/portguards/internal/store"
 )
@@ -54,9 +56,16 @@ func newEnvWithMail(t *testing.T, mailURL string) *env {
 	t.Cleanup(func() { st.Close() })
 	al := audit.New(st)
 	rip, _ := realip.New([]string{"127.0.0.1"})
-	e.deps = &Deps{Cfg: &cfg, Store: st, Audit: al, Auth: auth.NewService(cfg.Auth, st, al), RealIP: rip}
+	hopts := hub.DefaultOptions(60)
+	hopts.ReplyTimeout = 2 * time.Second
+	h := hub.New(st, al, hopts)
+	t.Cleanup(h.Shutdown)
+	e.deps = &Deps{Cfg: &cfg, Store: st, Audit: al, Auth: auth.NewService(cfg.Auth, st, al), RealIP: rip, Hub: h}
 	e.deps.Auth.EnsureInitialAdmin(t.Context())
-	e.srv = httptest.NewServer(New(e.deps).Handler())
+	mux := http.NewServeMux()
+	mux.Handle("/ws", h)
+	mux.Handle("/api/web/", New(e.deps).Handler())
+	e.srv = httptest.NewServer(mux)
 	t.Cleanup(e.srv.Close)
 	return e
 }

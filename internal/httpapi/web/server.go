@@ -8,6 +8,7 @@ import (
 	"github.com/wjzhangq/portguards/internal/audit"
 	"github.com/wjzhangq/portguards/internal/auth"
 	"github.com/wjzhangq/portguards/internal/config"
+	"github.com/wjzhangq/portguards/internal/hub"
 	"github.com/wjzhangq/portguards/internal/realip"
 	"github.com/wjzhangq/portguards/internal/store"
 )
@@ -21,6 +22,7 @@ type Deps struct {
 	Audit  *audit.Logger
 	Auth   *auth.Service
 	RealIP *realip.Resolver
+	Hub    *hub.Hub
 
 	// OnUserDeleted revokes the user's self-service applications.
 	OnUserDeleted func(itcode string)
@@ -56,6 +58,15 @@ func (s *Server) routes() {
 	s.route("POST /api/web/users", admin, s.addUser)
 	s.route("PUT /api/web/users/{itcode}/admin", admin, s.setAdmin)
 	s.route("DELETE /api/web/users/{itcode}", admin, s.deleteUser)
+
+	s.route("GET /api/web/clients", admin, s.listClients)
+	s.route("GET /api/web/clients/{id}", admin, s.getClient)
+	s.route("PATCH /api/web/clients/{id}", admin, s.patchClient)
+	s.route("DELETE /api/web/clients/{id}", admin, s.deleteClient)
+	s.route("GET /api/web/clients/{id}/ports", admin, s.listPorts)
+	s.route("GET /api/web/clients/{id}/ports/{port}", admin, s.getPort)
+	s.route("POST /api/web/clients/{id}/cmd", admin, s.clientCmd)
+	s.route("PUT /api/web/clients/{id}/policy", admin, s.putPolicy)
 
 	s.route("GET /api/web/client-tokens", admin, s.listClientTokens)
 	s.route("POST /api/web/client-tokens", admin, s.createClientToken)
