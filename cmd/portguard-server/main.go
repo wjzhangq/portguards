@@ -29,8 +29,3 @@ func main() {
 		os.Exit(1)
 	}
 }
-
-func run(cfg *config.Config) error {
-	slog.Info("starting", "version", version.Version, "listen", cfg.Listen)
-	return nil
-}
