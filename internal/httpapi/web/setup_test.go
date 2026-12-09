@@ -68,7 +68,9 @@ func newEnvWithMail(t *testing.T, mailURL string) *env {
 	e.deps.Auth.EnsureInitialAdmin(t.Context())
 	mux := http.NewServeMux()
 	mux.Handle("/ws", h)
-	mux.Handle("/api/web/", New(e.deps).Handler())
+	ws := New(e.deps)
+	mux.Handle("/api/web/", ws.Handler())
+	mux.Handle("/api/v1/", ws.APIHandler())
 	e.srv = httptest.NewServer(mux)
 	t.Cleanup(e.srv.Close)
 	return e

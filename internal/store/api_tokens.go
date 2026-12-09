@@ -44,6 +44,10 @@ func (s *Store) APITokenByHash(ctx context.Context, hash string) (*APIToken, err
 	return scanAPIToken(s.DB.QueryRowContext(ctx, `SELECT `+atCols+` FROM api_tokens WHERE token_hash=?`, hash))
 }
 
+func (s *Store) APITokenByID(ctx context.Context, id int64) (*APIToken, error) {
+	return scanAPIToken(s.DB.QueryRowContext(ctx, `SELECT `+atCols+` FROM api_tokens WHERE id=?`, id))
+}
+
 func (s *Store) SetAPITokenStatus(ctx context.Context, id int64, status string) error {
 	return setTokenStatus(ctx, s.DB, "api_tokens", id, status)
 }
