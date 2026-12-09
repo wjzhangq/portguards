@@ -34,6 +34,16 @@ type cmdMsg struct {
 // the server policy first; while the client is offline (or not synced) they
 // change only the server policy. Commands to one client are serialized.
 func (h *Hub) Do(ctx context.Context, clientID, operator string, req policy.Request) (Outcome, error) {
+	return h.do(ctx, clientID, operator, req, false)
+}
+
+// DoLive is like Do but never stores a change for later: if the client is
+// not online and synced it returns ErrOffline and leaves the policy as is.
+func (h *Hub) DoLive(ctx context.Context, clientID, operator string, req policy.Request) (Outcome, error) {
+	return h.do(ctx, clientID, operator, req, true)
+}
+
+func (h *Hub) do(ctx context.Context, clientID, operator string, req policy.Request, live bool) (Outcome, error) {
 	if !policy.IsMutating(req.Cmd) {
 		return h.query(clientID, operator, req)
 	}
@@ -45,6 +55,10 @@ func (h *Hub) Do(ctx context.Context, clientID, operator string, req policy.Requ
 		return Outcome{}, err
 	}
 	c := h.conn(clientID)
+	if live && (c == nil || !c.Ready()) {
+		unlock()
+		return Outcome{}, ErrOffline
+	}
 	if c == nil || !c.Ready() {
 		out, err := h.storeOffline(ctx, row, before, next)
 		unlock()

@@ -17,6 +17,7 @@ import (
 	"github.com/wjzhangq/portguards/internal/hub"
 	"github.com/wjzhangq/portguards/internal/realip"
 	"github.com/wjzhangq/portguards/internal/reports"
+	"github.com/wjzhangq/portguards/internal/selfservice"
 	"github.com/wjzhangq/portguards/internal/store"
 	"github.com/wjzhangq/portguards/internal/version"
 )
@@ -54,14 +55,18 @@ func run(cfg *config.Config) error {
 	hubOpts.RealIP = rip.ClientIP
 	h := hub.New(st, al, hubOpts)
 	defer h.Shutdown()
+	self := selfservice.New(cfg.SelfService, st, h, al)
+	h.OnPolicyChanged = self.OnPolicyChanged
+	go self.Run(ctx)
 	rep := reports.New(st, al)
+	rep.OnRuleHits = self.OnRuleHits
 	h.OnReport = rep.Hook
 	go rep.RunPurger(ctx, cfg.Stats.Retention.D())
 
 	mux := http.NewServeMux()
 	mux.Handle("/ws", h)
 	mux.Handle("/api/web/", web.New(&web.Deps{Cfg: cfg, Store: st, Audit: al, Auth: authSvc, RealIP: rip, Hub: h,
-		OnClientTokenBlocked: h.CloseToken}).Handler())
+		Self: self, OnUserDeleted: self.RevokeUser, OnClientTokenBlocked: h.CloseToken}).Handler())
 
 	srv := &http.Server{Addr: cfg.Listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)

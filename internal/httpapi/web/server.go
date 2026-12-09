@@ -10,6 +10,7 @@ import (
 	"github.com/wjzhangq/portguards/internal/config"
 	"github.com/wjzhangq/portguards/internal/hub"
 	"github.com/wjzhangq/portguards/internal/realip"
+	"github.com/wjzhangq/portguards/internal/selfservice"
 	"github.com/wjzhangq/portguards/internal/store"
 )
 
@@ -24,6 +25,8 @@ type Deps struct {
 	RealIP *realip.Resolver
 	Hub    *hub.Hub
 
+	// Self serves the self-service pages; required.
+	Self *selfservice.Service
 	// OnUserDeleted revokes the user's self-service applications.
 	OnUserDeleted func(itcode string)
 	// OnClientTokenBlocked closes live connections using the token (4004).
@@ -53,6 +56,12 @@ func (s *Server) routes() {
 	s.route("POST /api/web/login/verify", public, s.loginVerify)
 	s.route("POST /api/web/logout", user, s.logout)
 	s.route("GET /api/web/me", user, s.me)
+
+	s.route("GET /api/web/self/home", user, s.selfHome)
+	s.route("GET /api/web/self/servers", user, s.selfServers)
+	s.route("GET /api/web/self/servers/{id}/ports", user, s.selfPorts)
+	s.route("POST /api/web/self/applications", user, s.selfApply)
+	s.route("DELETE /api/web/self/applications/{id}", user, s.selfRevoke)
 
 	s.route("GET /api/web/users", admin, s.listUsers)
 	s.route("POST /api/web/users", admin, s.addUser)

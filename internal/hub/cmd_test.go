@@ -220,3 +220,18 @@ func TestUpdatePolicySyncs(t *testing.T) {
 		t.Fatalf("invalid policy accepted: %v", err)
 	}
 }
+
+func TestDoLiveOffline(t *testing.T) {
+	e := newEnv(t)
+	a := e.join("10.0.0.5", "m1")
+	id := e.clientID("10.0.0.5")
+	a.Close()
+	eventually(t, func() bool { return !e.hub.Online(id) })
+	r, _ := policy.ParseCmd([]byte(cmdAdd))
+	if _, err := e.hub.DoLive(context.Background(), id, "bob", r); !errors.Is(err, ErrOffline) {
+		t.Fatalf("%v", err)
+	}
+	if c, _ := e.st.ClientByID(context.Background(), id); c.Revision != 42 {
+		t.Fatal("DoLive must not store offline changes")
+	}
+}

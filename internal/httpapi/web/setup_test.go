@@ -18,6 +18,7 @@ import (
 	"github.com/wjzhangq/portguards/internal/config"
 	"github.com/wjzhangq/portguards/internal/hub"
 	"github.com/wjzhangq/portguards/internal/realip"
+	"github.com/wjzhangq/portguards/internal/selfservice"
 	"github.com/wjzhangq/portguards/internal/store"
 )
 
@@ -60,7 +61,10 @@ func newEnvWithMail(t *testing.T, mailURL string) *env {
 	hopts.ReplyTimeout = 2 * time.Second
 	h := hub.New(st, al, hopts)
 	t.Cleanup(h.Shutdown)
-	e.deps = &Deps{Cfg: &cfg, Store: st, Audit: al, Auth: auth.NewService(cfg.Auth, st, al), RealIP: rip, Hub: h}
+	self := selfservice.New(cfg.SelfService, st, h, al)
+	h.OnPolicyChanged = self.OnPolicyChanged
+	e.deps = &Deps{Cfg: &cfg, Store: st, Audit: al, Auth: auth.NewService(cfg.Auth, st, al), RealIP: rip, Hub: h,
+		Self: self, OnUserDeleted: self.RevokeUser}
 	e.deps.Auth.EnsureInitialAdmin(t.Context())
 	mux := http.NewServeMux()
 	mux.Handle("/ws", h)
@@ -75,6 +79,7 @@ type client struct {
 	e    *env
 	hc   *http.Client
 	csrf string
+	xff  string // X-Forwarded-For sent with every request (the test server is a trusted proxy)
 }
 
 func (e *env) anon() *client {
@@ -114,6 +119,9 @@ func (c *client) do(method, path string, in, out any) (int, string) {
 	}
 	if c.csrf != "" {
 		req.Header.Set("X-CSRF-Token", c.csrf)
+	}
+	if c.xff != "" {
+		req.Header.Set("X-Forwarded-For", c.xff)
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {

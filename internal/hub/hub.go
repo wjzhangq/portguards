@@ -41,6 +41,8 @@ type Hub struct {
 	byID  map[string]*Conn
 	locks map[string]*sync.Mutex
 
+	sessions sync.WaitGroup // running sessions, awaited by Shutdown
+
 	// OnPolicyChanged is called (with the client lock held) after the stored
 	// policy of a client changed for any reason.
 	OnPolicyChanged func(clientID string, before, after policy.Policy)
@@ -104,6 +106,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(MaxFrameBytes)
 	c.ws = ws
 	h.st.TouchClientToken(r.Context(), tok.ID, h.now())
+	h.sessions.Add(1)
+	defer h.sessions.Done()
 	c.run()
 }
 
@@ -126,9 +130,18 @@ func (h *Hub) CloseToken(tokenID int64) {
 }
 
 // Shutdown closes all connections with 1001.
+// Shutdown closes every connection and waits (up to 5s) for the sessions to
+// finish their final writes, so the store can be closed safely afterwards.
 func (h *Hub) Shutdown() {
 	for _, c := range h.all() {
 		c.closeWith(websocket.StatusGoingAway, "server shutting down")
+	}
+	done := make(chan struct{})
+	go func() { h.sessions.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		slog.Warn("sessions still running at shutdown")
 	}
 }
 
