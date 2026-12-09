@@ -81,18 +81,17 @@ func validatePort(pp *Port, mode Mode, gw map[string]bool, ctx Ctx) error {
 	}
 	norm := make([]Target, 0, len(list))
 	for _, r := range list {
-		t, err := checkRule(pp, kind, r, norm, gw)
+		t, err := checkRule(pp, kind, r, gw)
 		if err != nil {
 			return err
 		}
 		norm = append(norm, t)
 	}
-	return nil
+	return checkConflicts(pp.Port, kind, norm)
 }
 
-// checkRule validates one rule against the normalized rules before it in the
-// same list and returns its normalized target.
-func checkRule(pp *Port, kind string, r Rule, prev []Target, gw map[string]bool) (Target, error) {
+// checkRule validates one rule and returns its normalized target.
+func checkRule(pp *Port, kind string, r Rule, gw map[string]bool) (Target, error) {
 	t, err := r.Target.Normalize()
 	if err != nil {
 		return t, Errf(CodeInvalidArgument, "port %d %s: %s", pp.Port, kind, err.(*Error).Message)
@@ -109,7 +108,7 @@ func checkRule(pp *Port, kind string, r Rule, prev []Target, gw map[string]bool)
 	if t.IP != "" && pp.MacOnly {
 		return t, Errf(CodeInvalidArgument, "port %d is mac_only, IP rule %s not allowed", pp.Port, t.IP)
 	}
-	return t, conflict(pp.Port, kind, t, prev)
+	return t, nil
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }

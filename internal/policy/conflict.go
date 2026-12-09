@@ -1,17 +1,45 @@
 package policy
 
-import "time"
+import (
+	"encoding/binary"
+	"sort"
+	"time"
+)
 
-// conflict reports an error if normalized target t duplicates or overlaps
-// any normalized target in prev.
-func conflict(port int, kind string, t Target, prev []Target) error {
-	tp, isIP := t.Prefix()
-	for _, o := range prev {
-		if o == t {
-			return Errf(CodeInvalidArgument, "port %d %s: duplicate rule %s", port, kind, t)
+type span struct {
+	lo, hi uint32
+	t      Target
+}
+
+// checkConflicts reports duplicate MACs and overlapping IP ranges among
+// normalized targets in O(n log n) with an interval sweep.
+func checkConflicts(port int, kind string, ts []Target) error {
+	macs := map[string]bool{}
+	spans := make([]span, 0, len(ts))
+	for _, t := range ts {
+		if t.MAC != "" {
+			if macs[t.MAC] {
+				return Errf(CodeInvalidArgument, "port %d %s: duplicate rule %s", port, kind, t)
+			}
+			macs[t.MAC] = true
+			continue
 		}
-		if op, ok := o.Prefix(); ok && isIP && op.Overlaps(tp) {
-			return Errf(CodeInvalidArgument, "port %d %s: %s overlaps existing rule %s", port, kind, t, o.IP)
+		p, _ := t.Prefix()
+		b := p.Addr().As4()
+		lo := binary.BigEndian.Uint32(b[:])
+		spans = append(spans, span{lo, lo | (1<<(32-p.Bits()) - 1), t})
+	}
+	sort.SliceStable(spans, func(i, j int) bool { return spans[i].lo < spans[j].lo })
+	for i := 1; i < len(spans); i++ {
+		prev, cur := spans[i-1], spans[i]
+		if cur.lo <= prev.hi {
+			if cur.t == prev.t {
+				return Errf(CodeInvalidArgument, "port %d %s: duplicate rule %s", port, kind, cur.t)
+			}
+			return Errf(CodeInvalidArgument, "port %d %s: %s overlaps existing rule %s", port, kind, cur.t, prev.t)
+		}
+		if prev.hi > cur.hi {
+			spans[i].hi = prev.hi // keep the running maximum end
 		}
 	}
 	return nil
