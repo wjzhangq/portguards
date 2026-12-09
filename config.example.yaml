@@ -1,0 +1,24 @@
+listen: 127.0.0.1:8080            # HTTP and WebSocket share this address
+database: ./data/portguard.db
+trusted_proxies: [127.0.0.1]      # X-Forwarded-For is trusted only from these addresses
+log_level: info
+
+auth:
+  admin_itcode: admin              # initial administrator
+  email_domain: example.com        # email = itcode@email_domain
+  send_code_url: https://mail.example.com/api/send
+  code_length: 6
+  code_ttl: 5m
+  code_resend_interval: 60s
+  code_max_attempts: 5
+  session_ttl: 168h
+
+self_service:
+  renew_period: 8760h              # renewal period, default 1 year
+  expire_check_interval: 1h
+  mac_lookup_interval: 5m
+  mac_lookup_max_age: 168h
+
+stats:
+  report_interval_secs: 60         # sent as welcome.stats_interval_secs
+  retention: 720h                  # keep 30 days of stats history

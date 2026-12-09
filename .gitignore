@@ -1,0 +1,11 @@
+/bin/
+/dist/
+/data/
+*.db
+*.db-wal
+*.db-shm
+config.yaml
+config.dev.yaml
+web/node_modules/
+web/dist/
+!internal/webui/dist/.keep
