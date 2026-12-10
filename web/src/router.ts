@@ -12,6 +12,28 @@ declare module 'vue-router' {
 const routes: RouteRecordRaw[] = [
   { path: '/login', component: () => import('./views/Login.vue'), meta: { public: true, title: '登录' } },
   { path: '/', component: () => import('./views/Home.vue'), meta: { title: '我的访问' } },
+  {
+    path: '/admin',
+    component: () => import('./views/admin/AdminHome.vue'),
+    meta: { admin: true, title: '客户端' },
+  },
+  {
+    path: '/admin/clients/:id',
+    component: () => import('./views/admin/ClientDetail.vue'),
+    meta: { admin: true, title: '客户端详情' },
+  },
+  {
+    path: '/admin/tokens',
+    component: () => import('./views/admin/Tokens.vue'),
+    meta: { admin: true, title: '客户端 Token' },
+  },
+  {
+    path: '/admin/api-tokens',
+    component: () => import('./views/admin/ApiTokens.vue'),
+    meta: { admin: true, title: 'API Token' },
+  },
+  { path: '/admin/users', component: () => import('./views/admin/Users.vue'), meta: { admin: true, title: '用户' } },
+  { path: '/admin/audit', component: () => import('./views/admin/Audit.vue'), meta: { admin: true, title: '审计日志' } },
   { path: '/:pathMatch(.*)*', component: () => import('./views/NotFound.vue'), meta: { title: '页面不存在' } },
 ]
 

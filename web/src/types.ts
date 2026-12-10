@@ -1,3 +1,4 @@
+// Self-service types
 export interface Access {
   id: number
   client_id: string
@@ -35,4 +36,192 @@ export interface SelfPorts {
   ip: string
   mac?: string
   ports: DenyPort[]
+}
+
+// Admin console types
+
+export type Mode = 'deny' | 'allow' | 'monitor'
+export type SyncState = 'synced' | 'pending' | 'failed'
+
+export interface Sampling {
+  enabled?: boolean
+  rate?: number
+}
+
+export interface Rule {
+  ip?: string
+  mac?: string
+  comment?: string
+  expires_at?: string
+}
+
+export interface PolicyPort {
+  port: number
+  mode?: Mode
+  mac_only?: boolean
+  whitelist?: Rule[]
+  blacklist?: Rule[]
+  sampling?: Sampling | null
+}
+
+export interface SampleConfig {
+  max_sources_per_port?: number
+  max_age?: string
+  rate?: number
+}
+
+export interface Policy {
+  default_mode?: Mode
+  gateway_macs?: string[]
+  sample?: SampleConfig
+  ports?: PolicyPort[]
+}
+
+export interface LiveState {
+  ready: boolean
+  ports: unknown
+  warnings: string[] | null
+  remote: string
+  boot_id: string
+}
+
+export interface ClientView {
+  client_id: string
+  client_ip: string
+  machine_id: string
+  hostname: string
+  agent_version: string
+  kernel: string
+  interfaces: unknown
+  capabilities: unknown
+  protected_ports: number[] | null
+  token_id: number
+  token_name: string
+  remote_addr: string
+  remark: string
+  self_service: boolean
+  policy: Policy | null
+  has_policy: boolean
+  revision: number
+  applied_revision: number
+  acked_seq: number
+  sync_error: string
+  alert: string
+  offline_reason: string
+  created_at: string
+  last_seen_at: string | null
+  online: boolean
+  sync_state: SyncState
+  suspected_duplicates: string[] | null
+  live?: LiveState | null
+}
+
+export interface PortRow {
+  port: number
+  tcp?: boolean | null
+  udp?: boolean | null
+  open?: boolean | null
+  mode: Mode
+  configured: boolean
+  protected: boolean
+  mac_only: boolean
+  whitelist: number
+  blacklist: number
+  sampling: Sampling | null
+}
+
+export interface PortsResult {
+  source: 'live' | 'server'
+  revision: number
+  ports: PortRow[] | null
+}
+
+export interface PortDetail {
+  server: PolicyPort
+  live: unknown
+  pending: boolean
+  live_error: string | null
+}
+
+export interface StatsPoint {
+  ts: string
+  allowed: number
+  dropped: number
+  blacklisted: number
+}
+
+export interface StatsSeries {
+  port: number
+  points: StatsPoint[] | null
+}
+
+export interface StatsResult {
+  series: StatsSeries[] | null
+}
+
+export interface SampleRow {
+  port: number
+  ip: string
+  mac?: string
+  count: number
+  blacklisted: boolean
+  first_seen: string
+  last_seen: string
+}
+
+export interface SamplesResult {
+  type?: string
+  total: number
+  samples: SampleRow[] | null
+}
+
+export interface User {
+  itcode: string
+  is_admin: boolean
+  created_at: string
+  last_login_at: string | null
+  last_login_ip: string
+  application_count: number
+  is_initial_admin: boolean
+}
+
+export interface ClientToken {
+  id: number
+  name: string
+  created_by: string
+  created_at: string
+  status: 'enabled' | 'disabled' | 'revoked'
+  last_used_at: string | null
+  client_count: number
+}
+
+export interface APIToken {
+  id: number
+  name: string
+  itcode: string
+  status: 'enabled' | 'disabled' | 'revoked' | 'expired'
+  expires_at: string | null
+  created_at: string
+  last_used_at: string | null
+}
+
+export interface CreatedToken {
+  id: number
+  name: string
+  token: string
+}
+
+export interface AuditEntry {
+  id: number
+  ts: string
+  actor: string
+  client_id: string
+  action: string
+  detail: unknown
+  ok: boolean
+}
+
+export interface AuditPage {
+  total: number
+  items: AuditEntry[] | null
 }

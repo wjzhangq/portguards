@@ -8,7 +8,13 @@ import { errMsg } from './api'
 const route = useRoute()
 const router = useRouter()
 const showHeader = computed(() => !route.meta.public && session.me)
-const active = computed(() => '/' + (route.path.split('/')[1] ?? ''))
+const adminTabs = ['/admin/tokens', '/admin/api-tokens', '/admin/users', '/admin/audit']
+// Client detail pages highlight the client list item.
+const active = computed(() => {
+  const p = route.path
+  if (!p.startsWith('/admin')) return '/'
+  return adminTabs.find((t) => p.startsWith(t)) ?? '/admin'
+})
 
 async function doLogout() {
   try {
@@ -26,6 +32,13 @@ async function doLogout() {
       <div class="pg-brand" @click="router.push('/')">portguard</div>
       <el-menu mode="horizontal" :ellipsis="false" :default-active="active" router class="pg-menu">
         <el-menu-item index="/">我的访问</el-menu-item>
+        <template v-if="session.me?.is_admin">
+          <el-menu-item index="/admin">客户端</el-menu-item>
+          <el-menu-item index="/admin/tokens">客户端 Token</el-menu-item>
+          <el-menu-item index="/admin/api-tokens">API Token</el-menu-item>
+          <el-menu-item index="/admin/users">用户</el-menu-item>
+          <el-menu-item index="/admin/audit">审计日志</el-menu-item>
+        </template>
       </el-menu>
       <div class="pg-user">
         <span>{{ session.me?.itcode }}</span>

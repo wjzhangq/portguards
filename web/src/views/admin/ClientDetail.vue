@@ -1,0 +1,163 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { api, errMsg } from '@/api'
+import { fmtTime } from '@/format'
+import type { ClientView } from '@/types'
+import { syncText, syncType } from './labels'
+import PortTable from './PortTable.vue'
+import PolicyEditor from './PolicyEditor.vue'
+import StatsChart from './StatsChart.vue'
+import SamplesTable from './SamplesTable.vue'
+
+const route = useRoute()
+const router = useRouter()
+const id = computed(() => String(route.params.id))
+const client = ref<ClientView | null>(null)
+const loading = ref(false)
+const tab = ref('ports')
+const remark = ref('')
+const editingRemark = ref(false)
+
+const base = () => `/clients/${encodeURIComponent(id.value)}`
+
+function load() {
+  loading.value = true
+  api
+    .get<ClientView>(base())
+    .then((c) => {
+      client.value = c
+      remark.value = c.remark
+    })
+    .catch((e) => ElMessage.error(errMsg(e)))
+    .finally(() => (loading.value = false))
+}
+
+function patch(body: Record<string, unknown>, okMsg: string) {
+  return api
+    .patch<ClientView>(base(), body)
+    .then(() => {
+      ElMessage.success(okMsg)
+      load()
+    })
+    .catch((e) => ElMessage.error(errMsg(e)))
+}
+
+function saveRemark() {
+  if (new TextEncoder().encode(remark.value).length > 128) {
+    ElMessage.warning('备注不能超过 128 字节')
+    return
+  }
+  patch({ remark: remark.value }, '备注已保存').then(() => (editingRemark.value = false))
+}
+
+const setSelfService = (v: string | number | boolean) =>
+  patch({ self_service: !!v }, v ? '已开启自助申请' : '已关闭自助申请')
+const clearAlert = () => patch({ clear_alert: true }, '告警已清除')
+
+function remove() {
+  const c = client.value
+  if (!c) return
+  ElMessageBox.confirm(`确定删除客户端 ${c.client_ip} 的记录吗？此操作不可恢复。`, '删除客户端', {
+    type: 'warning',
+    confirmButtonText: '删除',
+    cancelButtonText: '取消',
+  })
+    .then(() =>
+      api.del(base()).then(() => {
+        ElMessage.success('已删除')
+        router.push('/admin')
+      }),
+    )
+    .catch((e: unknown) => {
+      if (e !== 'cancel' && e !== 'close') ElMessage.error(errMsg(e))
+    })
+}
+
+const protectedPorts = computed(() => (client.value?.protected_ports ?? []).join(', ') || '-')
+const warnings = computed(() => client.value?.live?.warnings ?? [])
+
+onMounted(load)
+</script>
+
+<template>
+  <div v-loading="loading" class="pg-page">
+    <el-card v-if="client" shadow="never">
+      <div class="pg-toolbar">
+        <h2>
+          <el-button link @click="router.push('/admin')">←</el-button>
+          <span class="pg-mono">{{ client.client_ip }}</span>
+          <span class="pg-muted" style="margin-left: 8px; font-size: 14px">{{ client.hostname }}</span>
+        </h2>
+        <div style="display: flex; gap: 8px; align-items: center">
+          <el-tag :type="client.online ? 'success' : 'info'" effect="plain">{{ client.online ? '在线' : '离线' }}</el-tag>
+          <el-tooltip :content="`revision ${client.revision} / applied ${client.applied_revision}`">
+            <el-tag :type="syncType[client.sync_state]">{{ syncText[client.sync_state] }}</el-tag>
+          </el-tooltip>
+          <el-button :loading="loading" @click="load">刷新</el-button>
+          <el-tooltip :disabled="!client.online" content="只能删除离线客户端">
+            <el-button type="danger" plain :disabled="client.online" @click="remove">删除</el-button>
+          </el-tooltip>
+        </div>
+      </div>
+      <el-alert v-if="client.alert" type="error" :closable="false" show-icon style="margin-bottom: 12px">
+        <template #title>
+          {{ client.alert }}
+          <el-button link type="primary" @click="clearAlert">清除告警</el-button>
+        </template>
+      </el-alert>
+      <el-alert v-if="client.sync_error" type="warning" :closable="false" :title="`同步失败：${client.sync_error}`" style="margin-bottom: 12px" />
+      <el-alert v-for="w in warnings" :key="w" type="warning" :closable="false" :title="w" style="margin-bottom: 8px" />
+      <el-alert
+        v-if="client.suspected_duplicates?.length"
+        type="warning"
+        :closable="false"
+        :title="`疑似同一台机器（相同 machine_id）：${client.suspected_duplicates.join(', ')}`"
+        style="margin-bottom: 12px"
+      />
+      <el-descriptions :column="3" border size="small">
+        <el-descriptions-item label="客户端 ID"><span class="pg-mono">{{ client.client_id }}</span></el-descriptions-item>
+        <el-descriptions-item label="machine_id"><span class="pg-mono">{{ client.machine_id }}</span></el-descriptions-item>
+        <el-descriptions-item label="Token">{{ client.token_name || client.token_id }}</el-descriptions-item>
+        <el-descriptions-item label="版本">{{ client.agent_version || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="内核">{{ client.kernel || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="连接地址">{{ client.remote_addr || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="受保护端口">{{ protectedPorts }}</el-descriptions-item>
+        <el-descriptions-item label="创建时间">{{ fmtTime(client.created_at) }}</el-descriptions-item>
+        <el-descriptions-item label="最后在线">
+          {{ fmtTime(client.last_seen_at) }}
+          <span v-if="!client.online && client.offline_reason" class="pg-muted">（{{ client.offline_reason }}）</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="自助申请">
+          <el-switch :model-value="client.self_service" @change="setSelfService" />
+        </el-descriptions-item>
+        <el-descriptions-item label="备注" :span="2">
+          <template v-if="editingRemark">
+            <el-input v-model="remark" size="small" style="width: 260px" @keyup.enter="saveRemark" />
+            <el-button link type="primary" @click="saveRemark">保存</el-button>
+            <el-button link @click="editingRemark = false; remark = client.remark">取消</el-button>
+          </template>
+          <template v-else>
+            {{ client.remark || '-' }}
+            <el-button link type="primary" @click="editingRemark = true">编辑</el-button>
+          </template>
+        </el-descriptions-item>
+      </el-descriptions>
+      <el-tabs v-model="tab" style="margin-top: 16px">
+        <el-tab-pane label="端口" name="ports" lazy>
+          <PortTable :client-id="client.client_id" @changed="load" />
+        </el-tab-pane>
+        <el-tab-pane label="策略" name="policy" lazy>
+          <PolicyEditor :client-id="client.client_id" :policy="client.policy" @saved="load" />
+        </el-tab-pane>
+        <el-tab-pane label="统计" name="stats" lazy>
+          <StatsChart :client-id="client.client_id" />
+        </el-tab-pane>
+        <el-tab-pane label="采样" name="samples" lazy>
+          <SamplesTable :client-id="client.client_id" :online="client.online" />
+        </el-tab-pane>
+      </el-tabs>
+    </el-card>
+  </div>
+</template>
