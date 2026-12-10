@@ -128,12 +128,25 @@ export interface PortRow {
   whitelist: number
   blacklist: number
   sampling: Sampling | null
+  procs?: ProcRow[] | null
+}
+
+export interface ProcRow {
+  port: number
+  proto: string
+  pid: number
+  ppid: number
+  name: string
+  cmdline: string
+  container: string | null
+  via_proxy: boolean
 }
 
 export interface PortsResult {
   source: 'live' | 'server'
   revision: number
   ports: PortRow[] | null
+  procs_truncated?: boolean
 }
 
 export interface PortDetail {

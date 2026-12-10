@@ -51,6 +51,7 @@ type Conn struct {
 	ports    json.RawMessage // last ports_report data
 	warnings []string        // last sync_result warnings
 	sampling json.RawMessage // last known sampling availability
+	procs    json.RawMessage // last procs_report data
 
 	// sync coalescing - per-connection sync request channel
 	syncReq chan struct{}

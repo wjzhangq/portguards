@@ -74,6 +74,7 @@ type Live struct {
 	Warnings []string        `json:"warnings"`
 	Remote   string          `json:"remote"`
 	BootID   string          `json:"boot_id"`
+	Procs    json.RawMessage `json:"procs"` // last procs_report data, nil if never sent
 }
 
 // LiveState returns the live state or nil if the client is offline.
@@ -84,7 +85,7 @@ func (h *Hub) LiveState(clientID string) *Live {
 	}
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
-	return &Live{Ready: c.Ready(), Ports: c.ports, Warnings: c.warnings, Remote: c.remote, BootID: c.hello.BootID}
+	return &Live{Ready: c.Ready(), Ports: c.ports, Warnings: c.warnings, Remote: c.remote, BootID: c.hello.BootID, Procs: c.procs}
 }
 
 // OnlineIDs returns the ids of all live clients.

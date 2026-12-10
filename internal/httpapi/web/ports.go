@@ -22,6 +22,7 @@ type PortRow struct {
 	Whitelist  int              `json:"whitelist"`
 	Blacklist  int              `json:"blacklist"`
 	Sampling   *policy.Sampling `json:"sampling"`
+	Procs      []hub.ProcRow    `json:"procs"` // always null: process info is live only
 }
 
 // ServerPortRows renders the stored policy as port rows.
@@ -46,7 +47,13 @@ func (s *Server) listPorts(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 			Ports    json.RawMessage `json:"ports"`
 		}
 		json.Unmarshal(live.Ports, &rep)
-		writeJSON(w, http.StatusOK, map[string]any{"source": "live", "revision": rep.Revision, "ports": rawOrNull(rep.Ports)})
+		out := map[string]any{"source": "live", "revision": rep.Revision, "ports": rawOrNull(rep.Ports), "procs_truncated": false}
+		var rows []map[string]json.RawMessage
+		if json.Unmarshal(rep.Ports, &rows) == nil && rows != nil {
+			out["procs_truncated"] = attachProcs(rows, live.Procs)
+			out["ports"] = rows
+		}
+		writeJSON(w, http.StatusOK, out)
 		return nil
 	}
 	p, err := policy.Parse(c.Policy)
@@ -56,6 +63,42 @@ func (s *Server) listPorts(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 	writeJSON(w, http.StatusOK, map[string]any{"source": "server", "revision": c.Revision,
 		"ports": ServerPortRows(p, hub.ClientCtx(c).Protected)})
 	return nil
+}
+
+// attachProcs sets "procs" on each live port row from a procs_report. Rows get
+// null when no report was received and [] when the port has no process.
+// Proc rows are passed through raw so unknown fields survive.
+func attachProcs(rows []map[string]json.RawMessage, procs json.RawMessage) (truncated bool) {
+	var rep struct {
+		Procs     []json.RawMessage `json:"procs"`
+		Truncated bool              `json:"truncated"`
+	}
+	if len(procs) == 0 || json.Unmarshal(procs, &rep) != nil {
+		for _, row := range rows {
+			row["procs"] = json.RawMessage("null")
+		}
+		return false
+	}
+	byPort := map[int][]json.RawMessage{}
+	for _, raw := range rep.Procs {
+		var key struct {
+			Port int `json:"port"`
+		}
+		if json.Unmarshal(raw, &key) == nil {
+			byPort[key.Port] = append(byPort[key.Port], raw)
+		}
+	}
+	for _, row := range rows {
+		var port int
+		json.Unmarshal(row["port"], &port)
+		list := byPort[port]
+		if list == nil {
+			list = []json.RawMessage{}
+		}
+		b, _ := json.Marshal(list)
+		row["procs"] = b
+	}
+	return rep.Truncated
 }
 
 type livePort struct {

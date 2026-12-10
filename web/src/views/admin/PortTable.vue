@@ -12,6 +12,7 @@ const emit = defineEmits<{ changed: [] }>()
 
 const rows = ref<PortRow[]>([])
 const source = ref<'live' | 'server'>('server')
+const procsTruncated = ref(false)
 const loading = ref(false)
 const busyPort = ref<number | null>(null)
 const addForm = reactive<{ port: number | undefined; mode: Mode }>({ port: undefined, mode: 'monitor' })
@@ -23,6 +24,7 @@ function load() {
     .then((r) => {
       rows.value = (r.ports ?? []).slice().sort((a, b) => a.port - b.port)
       source.value = r.source
+      procsTruncated.value = !!r.procs_truncated
     })
     .catch((e) => ElMessage.error(errMsg(e)))
     .finally(() => (loading.value = false))
@@ -68,7 +70,10 @@ onMounted(load)
 <template>
   <div>
     <div class="pg-port-bar">
-      <span class="pg-muted">数据来源：{{ source === 'live' ? '客户端实时上报' : '服务端策略（客户端离线）' }}</span>
+      <span class="pg-muted">
+        数据来源：{{ source === 'live' ? '客户端实时上报' : '服务端策略（客户端离线）' }}
+        <el-tag v-if="procsTruncated" size="small" type="warning" style="margin-left: 8px">进程列表已截断</el-tag>
+      </span>
       <div style="display: flex; gap: 8px">
         <el-input-number v-model="addForm.port" :min="1" :max="65535" placeholder="端口" controls-position="right" />
         <el-select v-model="addForm.mode" style="width: 200px">
@@ -96,6 +101,25 @@ onMounted(load)
       <el-table-column label="监听" width="70">
         <template #default="{ row }: { row: PortRow }">
           {{ row.open === true ? '是' : row.open === false ? '否' : '-' }}
+        </template>
+      </el-table-column>
+      <el-table-column label="进程" min-width="200">
+        <template #default="{ row }: { row: PortRow }">
+          <div v-if="row.procs?.length" class="pg-procs">
+            <el-tooltip
+              v-for="p in row.procs"
+              :key="`${p.proto}-${p.pid}`"
+              :content="p.cmdline || p.name"
+              placement="top"
+            >
+              <span class="pg-proc">
+                <span class="pg-mono">{{ p.name }} ({{ p.pid }})</span>
+                <el-tag v-if="p.container" size="small" style="margin-left: 4px">{{ p.container }}</el-tag>
+                <el-tag v-if="p.via_proxy" size="small" type="info" style="margin-left: 4px">代理</el-tag>
+              </span>
+            </el-tooltip>
+          </div>
+          <span v-else class="pg-muted">—</span>
         </template>
       </el-table-column>
       <el-table-column label="模式" width="210">
@@ -171,6 +195,16 @@ onMounted(load)
   margin-bottom: 12px;
   gap: 8px;
   flex-wrap: wrap;
+}
+.pg-procs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pg-proc {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
 }
 .pg-sampling {
   display: flex;

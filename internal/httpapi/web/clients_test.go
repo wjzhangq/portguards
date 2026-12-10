@@ -136,6 +136,73 @@ func TestClientCmdAndPorts(t *testing.T) {
 	}
 }
 
+func TestClientPortsProcs(t *testing.T) {
+	e := newEnv(t)
+	adm := e.login("admin")
+	a, id := e.agent("10.0.0.5", "m1", nil)
+	path := "/api/web/clients/" + id + "/ports"
+	a.Send("ports_report", map[string]any{"revision": 1, "ports": []any{
+		map[string]any{"port": 22, "tcp": true, "open": true, "mode": "allow"},
+		map[string]any{"port": 80, "tcp": true, "open": true, "mode": "allow"},
+		map[string]any{"port": 9000, "tcp": true, "open": false, "mode": "deny"},
+	}})
+	time.Sleep(100 * time.Millisecond)
+
+	// no procs_report yet (old client): procs is null
+	var ports map[string]any
+	adm.do("GET", path, nil, &ports)
+	for _, p := range ports["ports"].([]any) {
+		if v, ok := p.(map[string]any)["procs"]; !ok || v != nil {
+			t.Fatalf("procs before report: %v", p)
+		}
+	}
+
+	a.Send("procs_report", map[string]any{"truncated": true, "procs": []any{
+		map[string]any{"port": 22, "proto": "tcp", "pid": 812, "ppid": 1, "name": "sshd", "cmdline": "sshd -D", "container": nil, "via_proxy": false},
+		map[string]any{"port": 80, "proto": "tcp", "pid": 1500, "ppid": 1, "name": "nginx", "cmdline": "nginx", "container": nil, "via_proxy": false},
+		map[string]any{"port": 80, "proto": "tcp", "pid": 2300, "ppid": 2200, "name": "docker-proxy", "cmdline": "docker-proxy", "container": "web", "via_proxy": true},
+	}})
+	time.Sleep(100 * time.Millisecond)
+	adm.do("GET", path, nil, &ports)
+	if ports["procs_truncated"] != true {
+		t.Fatalf("procs_truncated: %v", ports)
+	}
+	byPort := map[float64][]any{}
+	for _, p := range ports["ports"].([]any) {
+		row := p.(map[string]any)
+		procs, ok := row["procs"].([]any)
+		if !ok {
+			t.Fatalf("procs must be a list after report: %v", row)
+		}
+		byPort[row["port"].(float64)] = procs
+	}
+	if len(byPort[22]) != 1 || byPort[22][0].(map[string]any)["name"] != "sshd" {
+		t.Fatalf("port 22: %v", byPort[22])
+	}
+	if len(byPort[80]) != 2 || byPort[80][1].(map[string]any)["via_proxy"] != true || byPort[80][1].(map[string]any)["container"] != "web" {
+		t.Fatalf("port 80: %v", byPort[80])
+	}
+	if len(byPort[9000]) != 0 {
+		t.Fatalf("port 9000: %v", byPort[9000])
+	}
+
+	// offline: stored policy rows carry procs: null
+	a.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	for e.deps.Hub.Online(id) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	adm.do("GET", path, nil, &ports)
+	if ports["source"] != "server" {
+		t.Fatalf("offline: %v", ports)
+	}
+	for _, p := range ports["ports"].([]any) {
+		if v, ok := p.(map[string]any)["procs"]; !ok || v != nil {
+			t.Fatalf("offline procs: %v", p)
+		}
+	}
+}
+
 func TestClientPolicyUpdate(t *testing.T) {
 	e := newEnv(t)
 	adm := e.login("admin")

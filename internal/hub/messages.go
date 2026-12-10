@@ -112,3 +112,24 @@ func newID() string {
 }
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+
+// ProcRow describes one listening process (protocol.md 7.4, 8.5).
+type ProcRow struct {
+	Port      int     `json:"port"`
+	Proto     string  `json:"proto"`
+	Pid       int     `json:"pid"`
+	PPid      int     `json:"ppid"`
+	Name      string  `json:"name"`
+	Cmdline   string  `json:"cmdline"`
+	Container *string `json:"container"`
+	ViaProxy  bool    `json:"via_proxy"`
+}
+
+// maxProcRows is the row limit of a procs_report (protocol.md 7.4).
+const maxProcRows = 1024
+
+// ProcsReport is the body of a procs_report message (protocol.md 7.4).
+type ProcsReport struct {
+	Procs     []ProcRow `json:"procs"`
+	Truncated bool      `json:"truncated"`
+}

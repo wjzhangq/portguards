@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"encoding/json"
 	"log/slog"
 	"time"
 )
@@ -50,6 +51,15 @@ func (c *Conn) dispatch(ph *phase, env Envelope) {
 		if c.h.OnReport != nil {
 			c.h.OnReport(c, env)
 		}
+	case "procs_report":
+		var rep ProcsReport
+		if err := json.Unmarshal(env.Data, &rep); err != nil || rep.Procs == nil || len(rep.Procs) > maxProcRows {
+			slog.Debug("ignoring invalid procs_report", "client_ip", c.hello.ClientIP)
+			return
+		}
+		c.stateMu.Lock()
+		c.procs = env.Data
+		c.stateMu.Unlock()
 	default:
 		// late replies and unknown types need no answer
 	}

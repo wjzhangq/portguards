@@ -71,6 +71,7 @@ server:
 | C → S | `op`           | `op_ack`      | 本地操作（pgctl、reload）同步到服务端 |
 | S → C | `op_ack`       | 否            | 服务端确认已记录本地操作              |
 | C → S | `ports_report` | 否            | 端口信息全量上报                      |
+| C → S | `procs_report` | 否            | 进程信息全量上报                      |
 | C → S | `stats_report` | 否            | 流量统计上报                          |
 | C → S | `event`        | 否            | 客户端事件（如采样不可用）            |
 | 双向  | `error`        | 否            | 协议级错误，通常随后关闭连接          |
@@ -115,7 +116,7 @@ token 由服务端生成，是客户端连接服务端的唯一凭据。管理�
   │ ◀─────────────────────────────────────────── sync  │ 完整策略
   │  sync_result                                       │
   │ ─────────────────────────────────────────────────▶ │
-  │  ports_report、stats_report                        │
+  │  ports_report、procs_report、stats_report          │
   │ ─────────────────────────────────────────────────▶ │
   │ ◀──────────────────────────────────── cmd ...      │ 进入正常会话
 ```
@@ -152,7 +153,8 @@ token 由服务端生成，是客户端连接服务端的唯一凭据。管理�
       "sampling": true,
       "nflog_group": 3,
       "conntrack": true,
-      "rule_hits": true
+      "rule_hits": true,
+      "procs_report": true
     },
     "protected_ports": [22]
   }
@@ -170,6 +172,7 @@ token 由服务端生成，是客户端连接服务端的唯一凭据。管理�
 | `last_seq`              | 本地操作日志中最大的序号；没有过本地操作为 `0`，见第 6 节    |
 | `capabilities.sampling` | NFLOG 采样是否可用；不可用时附带 `sampling_unavailable` 字符串说明原因 |
 | `capabilities.rule_hits` | 是否支持在 `stats_report` 中上报白名单规则命中，见 7.2 节  |
+| `capabilities.procs_report` | 是否主动发送 `procs_report`，见 7.4 节                  |
 | `protected_ports`       | 本地配置的受保护端口，只读                                   |
 
 ### 3.2 `welcome`
@@ -485,7 +488,7 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | `mode`                    | 当前生效的模式（已应用 `default_mode` 和 `protected_ports`） |
 | `configured`              | 策略中是否显式配置了该端口                                   |
 | `whitelist` / `blacklist` | 名单条目数；完整名单用 `config_get` 查询                     |
-| （无进程信息）            | `ports_report` 不含监听进程，需要时用 `procs` 指令查询，见 8.5 节 |
+| （无进程信息）            | `ports_report` 不含监听进程。进程信息由 `procs_report` 单独上报（见 7.4 节），也可用 `procs` 指令即时查询（见 8.5 节） |
 | `sampling`                | 非 `monitor` 端口为 `null`；字段同 `proto.rs` 的 `SampleState` |
 
 ### 7.2 `stats_report`
@@ -527,6 +530,49 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | `interfaces_changed`   | 网卡或地址变化，合并 2 秒内的变化后发送                      | `interfaces`，结构同 `hello.interfaces` |
 
 服务端不回应 `event`。本地策略修改不走 `event`，走 `op`（见第 6 节）。
+
+### 7.4 `procs_report`
+
+监听端口对应进程的全量快照，让服务端能看到每个端口由哪个进程打开。仅在 `hello.capabilities.procs_report` 为 `true` 时发送；不认识该消息的服务端直接忽略，不影响兼容性。
+
+发送时机：
+
+- `sync_result` 之后的第一条 `ports_report` 之后立即发送一次；
+- 监听的 (端口, 协议, pid) 集合变化时，复用 `ports_report` 的 2 秒检查，合并 2 秒内的变化后发送（可与 `ports_report` 同一轮发出）；
+- 每 300 秒兜底发送一次。
+
+```json
+{
+  "type": "procs_report",
+  "id": "q-1",
+  "ts": "2026-12-09T08:00:02Z",
+  "data": {
+    "procs": [
+      {
+        "port": 22, "proto": "tcp", "pid": 812, "ppid": 1,
+        "name": "sshd", "cmdline": "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+        "container": null, "via_proxy": false
+      },
+      {
+        "port": 8080, "proto": "tcp", "pid": 2405, "ppid": 2380,
+        "name": "nginx", "cmdline": "nginx: master process nginx -g daemon off;",
+        "container": "3f2a9c1d0b7e", "via_proxy": true
+      }
+    ],
+    "truncated": false
+  }
+}
+```
+
+| 字段        | 说明                                                         |
+| ----------- | ------------------------------------------------------------ |
+| `procs`     | 全部监听端口（即 `ports_report` 中 `open` 为 `true` 的端口）的进程行。行结构、排序、去重和长度限制同 8.5 节的 `ProcRow` |
+| `truncated` | 行数超过上限被截断时为 `true`                                |
+
+- 每次最多 1024 行，超出时按 8.5 节的顺序保留前 1024 行并设 `truncated: true`。服务端丢弃超过 1024 行的报告。
+- 没有找到进程的监听端口不出现在 `procs` 中。
+- 服务端只在内存中保存最后一次报告，与 `ports_report` 相同，断线后清除。
+- `pgctl list` 增加 `PROCESS` 列，显示同一数据：每个进程为 `name(pid)`，容器进程追加 `[<container>]`，多个进程以逗号连接。
 
 ## 8. 服务端指令
 
@@ -675,7 +721,7 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 
 服务端用 `procs` 查询监听端口对应的进程名、命令行和容器，与 `pgctl procs [PORT]` 相同。它是查询类指令，不带 `revision`，“未同步”状态下也可执行。
 
-客户端只在收到指令时扫描 `/proc`，不在 2 秒轮询中采集，也不主动上报。
+`procs` 返回即时扫描结果，适合刷新单个端口。支持 `capabilities.procs_report` 的客户端另外会周期性主动上报全部监听端口的进程，见 7.4 节；两者的行结构相同，本节是 `ProcRow` 的唯一定义。
 
 请求：
 
@@ -754,6 +800,7 @@ S→C  welcome      {client_id:"agt_7Hk2", acked_seq:125, stats_interval_secs:60
 S→C  sync         {revision:42, policy:{...}}
 C→S  sync_result  {ok:true, revision:42}
 C→S  ports_report {revision:42, ports:[...]}
+C→S  procs_report {procs:[...], truncated:false}
 C→S  stats_report {stats:[...]}
 S→C  cmd          {cmd:"set_mode", revision:43,
                    args:{port:8080, mode:"deny", force:false, keep_established:false}}
