@@ -71,3 +71,26 @@ func (s *Server) revokeAPIToken(w http.ResponseWriter, r *http.Request, rc *reqC
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	return nil
 }
+
+func (s *Server) setAPITokenStatus(w http.ResponseWriter, r *http.Request, rc *reqCtx) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Status string `json:"status"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	if in.Status != store.TokenEnabled && in.Status != store.TokenDisabled && in.Status != store.TokenRevoked {
+		return badRequest("status 必须是 enabled / disabled / revoked")
+	}
+	if err := tokenStatusErr(s.Store.SetAPITokenStatus(r.Context(), id, in.Status)); err != nil {
+		return err
+	}
+	s.Audit.Log(r.Context(), audit.Entry{Actor: rc.User.Itcode, Action: "api_token_" + in.Status,
+		Detail: map[string]any{"id": id}, OK: true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	return nil
+}

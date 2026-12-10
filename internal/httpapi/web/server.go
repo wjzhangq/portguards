@@ -86,6 +86,7 @@ func (s *Server) routes() {
 	s.route("GET /api/web/api-tokens", admin, s.listAPITokens)
 	s.route("POST /api/web/api-tokens", admin, s.createAPIToken)
 	s.route("POST /api/web/api-tokens/{id}/revoke", admin, s.revokeAPIToken)
+	s.route("POST /api/web/api-tokens/{id}/status", admin, s.setAPITokenStatus)
 	s.mux.Handle("/api/web/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "接口不存在")
 	}))
