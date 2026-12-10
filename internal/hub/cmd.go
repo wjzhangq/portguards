@@ -45,9 +45,12 @@ func (h *Hub) DoLive(ctx context.Context, clientID, operator string, req policy.
 
 func (h *Hub) do(ctx context.Context, clientID, operator string, req policy.Request, live bool) (Outcome, error) {
 	if !policy.IsMutating(req.Cmd) {
-		return h.query(clientID, operator, req)
+		return h.query(ctx, clientID, operator, req)
 	}
-	unlock := h.lock(clientID)
+	unlock, err := h.lock(ctx, clientID)
+	if err != nil {
+		return Outcome{}, err
+	}
 	row, before, next, err := h.prepare(ctx, clientID, req)
 	if err != nil {
 		unlock()
@@ -64,7 +67,7 @@ func (h *Hub) do(ctx context.Context, clientID, operator string, req policy.Requ
 		unlock()
 		h.auditCmd(ctx, operator, clientID, req, out.Revision, err)
 		if err == nil && c != nil {
-			go h.sync(c) // connected but not synced: try to converge now
+			c.requestSync() // connected but not synced: try to converge now
 		}
 		return out, err
 	}
@@ -72,7 +75,7 @@ func (h *Hub) do(ctx context.Context, clientID, operator string, req policy.Requ
 	unlock()
 	h.auditCmd(ctx, operator, clientID, req, row.Revision+1, err)
 	if resync {
-		go h.sync(c)
+		c.requestSync()
 	}
 	return out, err
 }
@@ -145,12 +148,15 @@ func (h *Hub) sendCmd(ctx context.Context, c *Conn, row *store.Client, before, n
 }
 
 // query runs a read-only command (or sample_clear) on a live client.
-func (h *Hub) query(clientID, operator string, req policy.Request) (Outcome, error) {
+func (h *Hub) query(ctx context.Context, clientID, operator string, req policy.Request) (Outcome, error) {
 	c := h.conn(clientID)
 	if c == nil {
 		return Outcome{}, ErrOffline
 	}
-	unlock := h.lock(clientID)
+	unlock, err := h.lock(ctx, clientID)
+	if err != nil {
+		return Outcome{}, err
+	}
 	defer unlock()
 	reply, err := c.request("cmd", cmdMsg{Cmd: req.Cmd, Operator: operator, Args: req.ArgsMap()})
 	if err != nil {
@@ -161,7 +167,7 @@ func (h *Hub) query(clientID, operator string, req policy.Request) (Outcome, err
 		return Outcome{}, err
 	}
 	if req.Cmd == "sample_clear" {
-		h.auditCmd(context.Background(), operator, clientID, req, 0, resultErr(res))
+		h.auditCmd(ctx, operator, clientID, req, 0, resultErr(res))
 	}
 	if !res.OK {
 		return Outcome{Result: res}, resultErr(res)

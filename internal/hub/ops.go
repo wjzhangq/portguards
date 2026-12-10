@@ -19,7 +19,10 @@ func (h *Hub) handleOp(c *Conn, ph *phase, env Envelope) bool {
 		return false
 	}
 	ctx := context.Background()
-	unlock := h.lock(c.clientID)
+	unlock, err := h.lock(c.ctx, c.clientID)
+	if err != nil {
+		return false
+	}
 	defer unlock()
 	row, err := h.st.ClientByID(ctx, c.clientID)
 	if err != nil {

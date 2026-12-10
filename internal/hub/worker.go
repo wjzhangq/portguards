@@ -24,6 +24,7 @@ func (c *Conn) worker(ph *phase) {
 				return
 			}
 		case env := <-c.work:
+			c.queuedBytes.Add(-int64(len(env.Data)))
 			c.dispatch(ph, env)
 		}
 	}

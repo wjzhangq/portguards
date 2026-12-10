@@ -37,6 +37,7 @@ func (c *Conn) run() {
 	}
 	go c.readLoop()
 	go c.heartbeat()
+	go c.syncLoop()
 	c.worker(st)
 }
 

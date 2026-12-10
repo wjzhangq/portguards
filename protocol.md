@@ -485,6 +485,7 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | `mode`                    | 当前生效的模式（已应用 `default_mode` 和 `protected_ports`） |
 | `configured`              | 策略中是否显式配置了该端口                                   |
 | `whitelist` / `blacklist` | 名单条目数；完整名单用 `config_get` 查询                     |
+| （无进程信息）            | `ports_report` 不含监听进程，需要时用 `procs` 指令查询，见 8.5 节 |
 | `sampling`                | 非 `monitor` 端口为 `null`；字段同 `proto.rs` 的 `SampleState` |
 
 ### 7.2 `stats_report`
@@ -581,6 +582,7 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | `samples`    | `port?`、`limit?`、`offset?`、`sort?` | `samples`，见 8.4 节                           |
 | `config_get` | `port`                                | `port`，结构同 `PortInfo`，含完整黑白名单      |
 | `list_ls`    | `port`、`kind`                        | `rules`，行结构同 `RuleRow`，`index` 从 1 开始 |
+| `procs`      | `port?`                               | `procs`，行结构同 `ProcRow`，见 8.5 节         |
 
 ### 8.3 修改类指令
 
@@ -668,6 +670,73 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | `blacklisted` | 其中命中黑名单的报文数                             |
 
 分页之间采样数据会继续变化，同一来源可能在两页中重复或被跳过。需要一致的快照时，服务端应一次取完（`limit` 不小于 `total`）。
+
+### 8.5 查询端口进程
+
+服务端用 `procs` 查询监听端口对应的进程名、命令行和容器，与 `pgctl procs [PORT]` 相同。它是查询类指令，不带 `revision`，“未同步”状态下也可执行。
+
+客户端只在收到指令时扫描 `/proc`，不在 2 秒轮询中采集，也不主动上报。
+
+请求：
+
+```json
+{
+  "type": "cmd",
+  "id": "c-21",
+  "ts": "2026-12-09T08:12:00Z",
+  "data": { "cmd": "procs", "args": { "port": 8080 } }
+}
+```
+
+| 参数   | 默认         | 说明         |
+| ------ | ------------ | ------------ |
+| `port` | 全部监听端口 | 只查一个端口 |
+
+应答：
+
+```json
+{
+  "type": "cmd_result",
+  "id": "r-21",
+  "reply_to": "c-21",
+  "ts": "2026-12-09T08:12:00Z",
+  "data": {
+    "ok": true,
+    "revision": 43,
+    "result": {
+      "type": "procs",
+      "procs": [
+        {
+          "port": 8080, "proto": "tcp", "pid": 2311, "ppid": 1102,
+          "name": "docker-proxy",
+          "cmdline": "/usr/bin/docker-proxy -proto tcp -host-ip 0.0.0.0 -host-port 8080 -container-ip 172.17.0.2 -container-port 80",
+          "container": null, "via_proxy": false
+        },
+        {
+          "port": 8080, "proto": "tcp", "pid": 2405, "ppid": 2380,
+          "name": "nginx", "cmdline": "nginx: master process nginx -g daemon off;",
+          "container": "3f2a9c1d0b7e", "via_proxy": true
+        }
+      ]
+    }
+  }
+}
+```
+
+| 字段        | 说明                                                         |
+| ----------- | ------------------------------------------------------------ |
+| `proto`     | `tcp` 或 `udp`。同一端口两种协议都在监听时，各自返回一组行   |
+| `pid` / `ppid` | 进程号和父进程号（宿主机 PID 命名空间）                  |
+| `name`      | 进程名，取自 `/proc/<pid>/stat` 的 comm 字段，内核截断为最多 15 字节 |
+| `cmdline`   | 命令行，参数之间以空格连接，最长 256 字节；内核线程等无命令行时为空字符串 |
+| `container` | 12 位短容器 ID（docker、containerd、podman）；宿主机进程为 `null` |
+| `via_proxy` | `true` 表示该进程是通过 docker-proxy 的 `-container-ip`、`-container-port` 找到的容器内进程，不直接持有宿主机 socket |
+
+- 行的顺序：按端口、协议排序；同一端口内先列直接持有 socket 的宿主机进程（含 docker-proxy），再列 `via_proxy` 为 `true` 的容器内进程。
+- 多个进程共享同一个 socket（如 fork 出的 worker）时，每个进程一行。
+- 指定的 `port` 没有找到进程时，`procs` 为空数组，`ok` 仍为 `true`，`messages` 中带提示。常见原因是 Docker 以 `userland-proxy: false` 运行，端口只通过 DNAT 转发，`/proc` 中看不到对应关系。
+- 进程名只是 `/proc` 中的快照，进程可能在扫描期间退出；客户端跳过已退出的进程，不报错。
+- 不提供容器名称（需要调用 docker API），只返回短 ID。
 
 ## 9. 安全约定
 

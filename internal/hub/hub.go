@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -21,7 +22,17 @@ type Options struct {
 	PingInterval  time.Duration
 	ReplyTimeout  time.Duration // cmd/sync reply wait; also op catch-up deadline
 	RealIP        func(*http.Request) string
+	// Inbound flow control; zero values select the defaults below.
+	MsgRate       float64 // sustained messages per second per connection
+	MsgBurst      int     // token bucket size
+	MaxQueueBytes int64   // payload bytes queued for the worker
 }
+
+const (
+	defaultMsgRate       = 50
+	defaultMsgBurst      = 200
+	defaultMaxQueueBytes = 8 << 20
+)
 
 // DefaultOptions follows protocol.md / PRD section 6.
 func DefaultOptions(statsInterval int) Options {
@@ -39,7 +50,7 @@ type Hub struct {
 	mu    sync.Mutex
 	byIP  map[string]*Conn
 	byID  map[string]*Conn
-	locks map[string]*sync.Mutex
+	locks map[string]*clientLock
 
 	sessions sync.WaitGroup // running sessions, awaited by Shutdown
 
@@ -54,21 +65,66 @@ func New(st *store.Store, al *audit.Logger, opts Options) *Hub {
 	if opts.StatsInterval <= 0 {
 		opts.StatsInterval = defaultStatsPeriod
 	}
+	if opts.MsgRate <= 0 {
+		opts.MsgRate = defaultMsgRate
+	}
+	if opts.MsgBurst <= 0 {
+		opts.MsgBurst = defaultMsgBurst
+	}
+	if opts.MaxQueueBytes <= 0 {
+		opts.MaxQueueBytes = defaultMaxQueueBytes
+	}
 	return &Hub{st: st, audit: al, opts: opts, now: time.Now,
-		byIP: map[string]*Conn{}, byID: map[string]*Conn{}, locks: map[string]*sync.Mutex{}}
+		byIP: map[string]*Conn{}, byID: map[string]*Conn{}, locks: map[string]*clientLock{}}
 }
 
-// lock serializes every policy read-modify-write of one client.
-func (h *Hub) lock(clientID string) func() {
+// clientLock is a mutex that can be abandoned when the waiter's ctx ends.
+// refs counts holders plus waiters; the entry is deleted when it drops to 0.
+type clientLock struct {
+	ch   chan struct{}
+	refs int
+}
+
+// lock serializes every policy read-modify-write of one client. It returns
+// ctx.Err() if ctx ends before the lock is acquired.
+func (h *Hub) lock(ctx context.Context, clientID string) (func(), error) {
 	h.mu.Lock()
-	m := h.locks[clientID]
-	if m == nil {
-		m = &sync.Mutex{}
-		h.locks[clientID] = m
+	l := h.locks[clientID]
+	if l == nil {
+		l = &clientLock{ch: make(chan struct{}, 1)}
+		h.locks[clientID] = l
 	}
+	l.refs++
 	h.mu.Unlock()
-	m.Lock()
-	return m.Unlock
+	select {
+	case l.ch <- struct{}{}:
+	case <-ctx.Done():
+		h.release(clientID, l)
+		return nil, ctx.Err()
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			<-l.ch
+			h.release(clientID, l)
+		})
+	}, nil
+}
+
+func (h *Hub) release(clientID string, l *clientLock) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	l.refs--
+	if l.refs == 0 && h.locks[clientID] == l {
+		delete(h.locks, clientID)
+	}
+}
+
+// lockCount returns the number of lock entries (for tests).
+func (h *Hub) lockCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.locks)
 }
 
 // ServeHTTP authenticates the upgrade request and runs the session.
@@ -105,7 +161,9 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.SetReadLimit(MaxFrameBytes)
 	c.ws = ws
-	h.st.TouchClientToken(r.Context(), tok.ID, h.now())
+	if err := h.st.TouchClientToken(r.Context(), tok.ID, h.now()); err != nil {
+		slog.Warn("touch client token failed", "token_id", tok.ID, "err", err)
+	}
 	h.sessions.Add(1)
 	defer h.sessions.Done()
 	c.run()
@@ -129,7 +187,6 @@ func (h *Hub) CloseToken(tokenID int64) {
 	}
 }
 
-// Shutdown closes all connections with 1001.
 // Shutdown closes every connection and waits (up to 5s) for the sessions to
 // finish their final writes, so the store can be closed safely afterwards.
 func (h *Hub) Shutdown() {

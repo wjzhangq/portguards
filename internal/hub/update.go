@@ -13,7 +13,10 @@ import (
 // settings and internal rule removals), bumps the revision and pushes it
 // with a sync when the client is online.
 func (h *Hub) UpdatePolicy(ctx context.Context, clientID, operator string, fn func(*policy.Policy) error) (Outcome, error) {
-	unlock := h.lock(clientID)
+	unlock, err := h.lock(ctx, clientID)
+	if err != nil {
+		return Outcome{}, err
+	}
 	defer unlock()
 	row, err := h.st.ClientByID(ctx, clientID)
 	if err != nil {

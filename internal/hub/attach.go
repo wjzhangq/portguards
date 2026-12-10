@@ -37,7 +37,10 @@ func (h *Hub) attach(c *Conn) (*phase, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	unlock := h.lock(row.ID)
+	unlock, err := h.lock(c.ctx, row.ID)
+	if err != nil {
+		return nil, err
+	}
 	defer unlock()
 	if row, err = h.st.ClientByID(ctx, row.ID); err != nil {
 		return nil, err

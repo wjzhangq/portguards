@@ -40,6 +40,8 @@ type Conn struct {
 	ready  atomic.Bool  // a sync was applied successfully
 	work   chan Envelope
 
+	queuedBytes atomic.Int64 // payload bytes in work, owned by readLoop/worker
+
 	pendMu  sync.Mutex
 	pending map[string]chan Envelope
 
@@ -49,17 +51,41 @@ type Conn struct {
 	ports    json.RawMessage // last ports_report data
 	warnings []string        // last sync_result warnings
 	sampling json.RawMessage // last known sampling availability
+
+	// sync coalescing - per-connection sync request channel
+	syncReq chan struct{}
 }
 
 func newConn(h *Hub, tokenID int64, remote string) *Conn {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Conn{h: h, tokenID: tokenID, remote: remote, ctx: ctx, cancel: cancel,
-		work: make(chan Envelope, 1024), pending: map[string]chan Envelope{}}
+		work: make(chan Envelope, 64), pending: map[string]chan Envelope{},
+		syncReq: make(chan struct{}, 1)}
 	c.touch()
 	return c
 }
 
 func (c *Conn) touch() { c.last.Store(time.Now().UnixNano()) }
+
+// requestSync signals that a sync is due. It coalesces multiple requests into one.
+func (c *Conn) requestSync() {
+	select {
+	case c.syncReq <- struct{}{}:
+	default:
+	}
+}
+
+// syncLoop handles coalesced sync requests.
+func (c *Conn) syncLoop() {
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-c.syncReq:
+			c.h.sync(c)
+		}
+	}
+}
 
 func (c *Conn) ClientID() string { return c.clientID }
 func (c *Conn) Hello() Hello     { return c.hello }
@@ -130,9 +156,15 @@ func (c *Conn) request(typ string, data any) (Envelope, error) {
 // readLoop dispatches replies to waiters and everything else to the worker.
 func (c *Conn) readLoop() {
 	defer c.cancel()
+	bucket := newBucket(c.h.opts.MsgRate, c.h.opts.MsgBurst, time.Now())
 	for {
 		env, err := c.read()
 		if err != nil {
+			return
+		}
+		if !bucket.take(time.Now()) {
+			slog.Warn("client message rate exceeded", "client_ip", c.hello.ClientIP)
+			c.closeWith(websocket.StatusPolicyViolation, "message rate exceeded")
 			return
 		}
 		if env.ReplyTo != "" {
@@ -140,9 +172,18 @@ func (c *Conn) readLoop() {
 			ch := c.pending[env.ReplyTo]
 			c.pendMu.Unlock()
 			if ch != nil {
-				ch <- env
+				select {
+				case ch <- env:
+				default: // waiter already got a reply or gave up
+				}
 				continue
 			}
+		}
+		n := int64(len(env.Data))
+		if c.queuedBytes.Add(n) > c.h.opts.MaxQueueBytes {
+			slog.Warn("client message queue too large", "client_ip", c.hello.ClientIP)
+			c.closeWith(websocket.StatusTryAgainLater, "message queue full")
+			return
 		}
 		select {
 		case c.work <- env:
@@ -186,7 +227,7 @@ func (c *Conn) heartbeat() {
 		case <-c.ctx.Done():
 			return
 		case <-ping.C:
-			go c.ws.Ping(c.ctx)
+			go c.ping()
 		case <-check.C:
 			if time.Since(time.Unix(0, c.last.Load())) > c.h.opts.IdleTimeout {
 				c.closeWith(CloseHeartbeat, "heartbeat timeout")
@@ -194,6 +235,36 @@ func (c *Conn) heartbeat() {
 			}
 		}
 	}
+}
+
+// ping sends one ping and waits for the pong at most one ping interval.
+func (c *Conn) ping() {
+	ctx, cancel := context.WithTimeout(c.ctx, c.h.opts.PingInterval)
+	defer cancel()
+	if err := c.ws.Ping(ctx); err != nil {
+		slog.Debug("ping failed", "client_ip", c.hello.ClientIP, "err", err)
+	}
+}
+
+// bucket is a token bucket used by a single goroutine.
+type bucket struct {
+	rate, tokens, burst float64
+	last                time.Time
+}
+
+func newBucket(rate float64, burst int, now time.Time) *bucket {
+	return &bucket{rate: rate, tokens: float64(burst), burst: float64(burst), last: now}
+}
+
+// take consumes one token and reports whether one was available.
+func (b *bucket) take(now time.Time) bool {
+	b.tokens = min(b.burst, b.tokens+now.Sub(b.last).Seconds()*b.rate)
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
 }
 
 // SetOfflineReason records why the client is about to disconnect. It must be

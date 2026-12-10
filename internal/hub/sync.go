@@ -12,7 +12,10 @@ import (
 
 // sync sends the full server policy and records the outcome.
 func (h *Hub) sync(c *Conn) {
-	unlock := h.lock(c.clientID)
+	unlock, err := h.lock(c.ctx, c.clientID)
+	if err != nil {
+		return
+	}
 	defer unlock()
 	h.syncLocked(c)
 }
@@ -33,7 +36,9 @@ func (h *Hub) syncLocked(c *Conn) {
 	// here too so the stored policy does not grow forever.
 	if len(policy.DropExpired(&p, h.now())) > 0 {
 		pb, _ := json.Marshal(p)
-		h.st.UpdateClientFields(ctx, c.clientID, store.Fields{"policy": pb})
+		if err := h.st.UpdateClientFields(ctx, c.clientID, store.Fields{"policy": pb}); err != nil {
+			slog.Error("store pruned policy failed", "client_id", c.clientID, "err", err)
+		}
 	}
 	pb, _ := json.Marshal(p)
 	reply, err := c.request("sync", SyncMsg{Revision: row.Revision, Policy: pb})
