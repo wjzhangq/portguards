@@ -75,6 +75,8 @@ server:
 | C → S | `event`        | 否            | 客户端事件（如采样不可用）            |
 | C → S | `ssh_events`   | `ssh_ack`     | SSH 登录事件批量上报，见 7.5 节       |
 | S → C | `ssh_ack`      | 否            | 服务端确认已记录 SSH 事件             |
+| S → C | `upgrade`      | `upgrade_result` | 远程升级，见 8.6 节                |
+| C → S | `upgrade_result` | 否          | 升级执行结果                          |
 | 双向  | `error`        | 否            | 协议级错误，通常随后关闭连接          |
 
 ### 2.2 错误对象
@@ -98,6 +100,9 @@ server:
 | `not_approved`                     | 该 MAC 尚未批准，服务端忽略 `hello` 以外的业务消息          |
 | `rejected`                         | 该 MAC 已被管理员拒绝，随后以 `4011` 关闭                   |
 | `unknown_type` / `unknown_command` | 不认识的消息类型或指令                                      |
+| `unsupported_arch`                 | `upgrade.arch` 与本机架构不一致                             |
+| `download_failed`                  | 升级包下载失败（网络错误、HTTP 非 200、地址主机不符、已过期） |
+| `checksum_mismatch`                | 升级包的 `size` 或 `sha256` 与 `upgrade` 中的值不一致       |
 | `internal`                         | 客户端内部错误（如内核下发失败），之前的策略保持生效        |
 
 ## 3. 认证流程
@@ -155,6 +160,7 @@ server:
   "data": {
     "protocol": 1,
     "agent_version": "0.3.0",
+    "arch": "amd64",
     "hostname": "web-01",
     "mac": "00:16:3e:01:02:03",
     "client_ip": "10.0.0.5",
@@ -174,9 +180,11 @@ server:
       "conntrack": true,
       "rule_hits": true,
       "procs_report": true,
-      "ssh_audit": true
+      "ssh_audit": true,
+      "upgrade": true
     },
-    "protected_ports": [22]
+    "protected_ports": [22],
+    "last_upgrade": { "upgrade_id": "upg_91", "from_version": "0.2.0", "to_version": "0.3.0" }
   }
 }
 ```
@@ -198,6 +206,10 @@ server:
 | `ssh_last_seq`          | 本地 SSH 事件日志中最大的序号；没有过事件为 `0`，见 7.5 节   |
 | `capabilities.ssh_audit` | 能否采集 SSH 登录事件；不能时附带 `ssh_audit_unavailable` 字符串说明原因 |
 | `protected_ports`       | 本地配置的受保护端口，只读                                   |
+| `agent_version`         | 客户端版本，等于 `portguard --version` 的输出                |
+| `arch`                  | 必填（支持升级的客户端）。客户端二进制的编译目标架构，`amd64` 或 `arm64`，不取 `uname -m` |
+| `capabilities.upgrade`  | 是否支持远程升级，见 8.6 节。缺少 `arch` 或该项不为 `true` 的客户端视为不支持 |
+| `last_upgrade`          | 可选。仅远程升级后新版本的首次 `hello` 携带，含 `upgrade_id`、`from_version`、`to_version`，供服务端确认升级成功 |
 
 ### 3.2 `welcome`
 
@@ -575,7 +587,7 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | `sampling_unavailable` | NFLOG 采样从可用变为不可用                                   | `reason`      |
 | `sampling_available`   | 采样恢复可用                                                 | `nflog_group` |
 | `apply_failed`         | 周期任务（如监听端口变化后重算规则）下发内核失败，旧规则仍生效 | `error`       |
-| `shutdown`             | 守护进程正常退出前                                           | `reason`      |
+| `shutdown`             | 守护进程正常退出前。`reason` 为 `upgrade` 时表示因远程升级退出，见 8.6 节 | `reason`      |
 | `interfaces_changed`   | 网卡或地址变化，合并 2 秒内的变化后发送                      | `interfaces`，结构同 `hello.interfaces` |
 
 服务端不回应 `event`。本地策略修改不走 `event`，走 `op`（见第 6 节）。
@@ -896,6 +908,58 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 - 进程名只是 `/proc` 中的快照，进程可能在扫描期间退出；客户端跳过已退出的进程，不报错。
 - 不提供容器名称（需要调用 docker API），只返回短 ID。
 
+### 8.6 远程升级
+
+管理员在服务端手动触发客户端升级。升级包很大，WebSocket 只能传文本帧且单帧不超过 1 MiB，所以 `upgrade` 消息只携带下载地址和校验值，客户端通过 HTTPS 下载。
+
+仅在 `hello.arch` 有值且 `hello.capabilities.upgrade` 为 `true` 时服务端才下发 `upgrade`。缺少这两项的老客户端视为不支持远程升级，后台不提供升级操作。
+
+**升级包**
+
+- 管理员在后台按 `(version, arch)` 上传升级包，`arch` 只能是 `amd64` 或 `arm64`。
+- 升级包为 `tar.gz`，根目录包含 `portguard` 和 `pgctl` 两个可执行文件。
+- 服务端上传时计算包的 `sha256` 和 `size`，下发时原样带给客户端。
+
+**下发时机**
+
+- 客户端在线且本次会话的 `sync_result` 为 `ok: true` 后才能下发。
+- 客户端离线时，升级任务排队；客户端重连并且 `sync_result` 成功后，服务端自动下发。
+- 同一客户端同时只能有一个进行中（排队或已下发）的升级任务。
+- 排队中的升级管理员可以取消；已下发的升级不可取消。
+
+**`upgrade`**
+
+```json
+{
+  "type": "upgrade",
+  "id": "u-1",
+  "ts": "2026-12-09T09:00:00Z",
+  "data": {
+    "upgrade_id": "upg_91",
+    "version": "0.4.0",
+    "arch": "amd64",
+    "url": "https://pg.example.com/download/upgrade/Zq3...",
+    "sha256": "9b1e...",
+    "size": 8123456,
+    "operator": "bob@example.com",
+    "expires_at": "2026-12-09T10:00:00Z"
+  }
+}
+```
+
+| 字段         | 说明                                                         |
+| ------------ | ------------------------------------------------------------ |
+| `upgrade_id` | 服务端分配的升级任务 ID，`upgrade_result` 和 `hello.last_upgrade` 中引用它 |
+| `version`    | 目标版本，与新版本 `portguard --version` 的输出一致          |
+| `arch`       | 升级包架构，`amd64` 或 `arm64`，必须等于 `hello.arch`        |
+| `url`        | 下载地址 `https://<server.url 的主机>/download/upgrade/<token>` |
+| `sha256`     | 升级包的 SHA-256，小写十六进制                               |
+| `size`       | 升级包字节数                                                 |
+| `operator`   | 触发升级的管理员，写入客户端审计日志                         |
+| `expires_at` | 下载地址的失效时间（RFC 3339 UTC）                           |
+
+下载地址中的 `token` 为随机 32 字节（base64url 编码），绑定 `client_id` 和 `upgrade_id`。默认 1 小时后失效，最多可下载 3 次。下载接口不需要其他凭据。
+
 ## 9. 安全约定
 
 - MAC 地址可以被伪造，管理员审批是唯一的访问控制。管理员批准前应核对 `hostname`、`client_ip`、`machine_id` 与预期一致。
@@ -906,6 +970,10 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 - 远程指令不能绕过本地安全约束：`protected_ports` 只能在本地修改，受保护端口不能设为 `deny`；网关 MAC 永远不能加入名单；`force` 只能跳过 pgctl 中同样可以用 `--force` 跳过的确认。
 - 客户端校验服务端消息中的所有字段（端口范围、IP/MAC 格式、名单类型、字符串长度）。`comment` 最长 256 字节，单个端口的名单最多 10000 条，超出时返回 `invalid_argument`。
 - 所有远程修改与 pgctl 修改一样写入客户端审计日志，记录 `operator`、`cmd`、`revision` 和修改前后的名单。服务端记录收到的每条 `op`，包括被拒绝的。
+- 远程升级（8.6 节）只校验 sha256，不做签名。sha256 来自服务端，只能发现传输损坏，不能证明包来源可信：服务端被攻破或下载链路被篡改，攻击者即可向全部客户端推送以 root 运行的任意代码。
+- 强烈建议 `/ws` 和升级下载地址都启用 TLS。客户端拒绝主机与 `server.url` 不同的下载地址，下载时不跟随跨主机重定向。
+- 下载 token 是一次性凭据：随机 32 字节，绑定 `client_id` 和 `upgrade_id`，过期或用满次数后失效。服务端日志不记录完整 token。
+- 服务端为每次升级写审计：`operator`、客户端、`from_version` / `to_version`、`arch`、结果和失败阶段。
 
 ## 10. 完整会话示例
 
@@ -941,3 +1009,15 @@ C→S  op           {seq:127, base_revision:43, source:"pgctl", request:{...}}
 S→C  op_ack       {acked_seq:127, revision:45, results:[...]}
 S→C  sync         {revision:45, policy:{...}}       # 合并后以服务端为准
 C→S  sync_result  {ok:true, revision:45}
+     …… 管理员在后台触发升级到 0.4.0 ……
+S→C  upgrade      {upgrade_id:"upg_91", version:"0.4.0", arch:"amd64",
+                   url:"https://pg.example.com/download/upgrade/Zq3...", sha256:"9b1e...", size:8123456}
+C→S  upgrade_result {ok:true, upgrade_id:"upg_91", stage:"restarting"}
+C→S  event        {event:"shutdown", reason:"upgrade"}
+     …… 客户端以 1000 关闭，systemd 拉起 0.4.0 ……
+C→S  hello        {agent_version:"0.4.0", arch:"amd64", revision:45, ...,
+                   last_upgrade:{upgrade_id:"upg_91", from_version:"0.3.0", to_version:"0.4.0"}}
+S→C  welcome      {acked_seq:127, ...}                # 服务端标记 upg_91 成功
+S→C  sync         {revision:45, policy:{...}}
+C→S  sync_result  {ok:true, revision:45}
+```
