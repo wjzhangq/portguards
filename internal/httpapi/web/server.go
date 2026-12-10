@@ -29,8 +29,6 @@ type Deps struct {
 	Self *selfservice.Service
 	// OnUserDeleted revokes the user's self-service applications.
 	OnUserDeleted func(itcode string)
-	// OnClientTokenBlocked closes live connections using the token (4004).
-	OnClientTokenBlocked func(tokenID int64)
 }
 
 type Server struct {
@@ -82,12 +80,12 @@ func (s *Server) routes() {
 	s.route("PUT /api/web/clients/{id}/policy", admin, s.putPolicy)
 	s.route("GET /api/web/clients/{id}/stats", admin, s.clientStats)
 	s.route("GET /api/web/clients/{id}/samples", admin, s.clientSamples)
+	s.route("POST /api/web/clients/{id}/approve", admin, s.setApproval(hub.ActionApprove))
+	s.route("POST /api/web/clients/{id}/reject", admin, s.setApproval(hub.ActionReject))
+	s.route("POST /api/web/clients/{id}/revoke", admin, s.setApproval(hub.ActionRevoke))
+	s.route("GET /api/web/clients/{id}/ssh-events", admin, s.sshEvents)
 	s.route("GET /api/web/audit", admin, s.listAudit)
 
-	s.route("GET /api/web/client-tokens", admin, s.listClientTokens)
-	s.route("POST /api/web/client-tokens", admin, s.createClientToken)
-	s.route("POST /api/web/client-tokens/{id}/status", admin, s.setClientTokenStatus)
-	s.route("GET /api/web/client-tokens/{id}/token", admin, s.viewClientToken)
 	s.route("GET /api/web/api-tokens", admin, s.listAPITokens)
 	s.route("POST /api/web/api-tokens", admin, s.createAPIToken)
 	s.route("POST /api/web/api-tokens/{id}/revoke", admin, s.revokeAPIToken)

@@ -1,4 +1,16 @@
-import type { Mode, SyncState } from '@/types'
+import type { Approval, Mode, SyncState } from '@/types'
+
+export const approvalText: Record<Approval, string> = {
+  pending: '待审批',
+  approved: '已批准',
+  rejected: '已拒绝',
+}
+
+export const approvalType: Record<Approval, 'warning' | 'success' | 'danger'> = {
+  pending: 'warning',
+  approved: 'success',
+  rejected: 'danger',
+}
 
 export const syncText: Record<SyncState, string> = {
   synced: '已同步',

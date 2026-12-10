@@ -64,28 +64,3 @@ func TestAddressBookCRUD(t *testing.T) {
 		t.Fatalf("u2 affected: %+v", list)
 	}
 }
-
-func TestClientTokenPlain(t *testing.T) {
-	s := openTest(t)
-	id, err := s.CreateClientToken(ctx, "n", "h1", "pgt_plain", "admin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ct, err := s.ClientTokenByID(ctx, id)
-	if err != nil || ct.Plain != "pgt_plain" || !ct.Viewable {
-		t.Fatalf("plain: %+v %v", ct, err)
-	}
-	old, err := s.CreateClientToken(ctx, "old", "h2", "", "admin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	list, err := s.ListClientTokens(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range list {
-		if c.ID == old && (c.Plain != "" || c.Viewable) {
-			t.Fatalf("old token viewable: %+v", c)
-		}
-	}
-}

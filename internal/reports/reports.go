@@ -172,9 +172,25 @@ func (h *Handler) Purge(ctx context.Context, retention time.Duration) {
 	}
 }
 
-// RunPurger purges hourly until ctx is done.
-func (h *Handler) RunPurger(ctx context.Context, retention time.Duration) {
-	h.Purge(ctx, retention)
+// PurgeSSH deletes SSH login events received before retention.
+func (h *Handler) PurgeSSH(ctx context.Context, retention time.Duration) {
+	n, err := h.st.PurgeSSHEvents(ctx, h.now().Add(-retention))
+	if err != nil {
+		slog.Error("purge ssh events failed", "err", err)
+		return
+	}
+	if n > 0 {
+		slog.Info("purged old ssh events", "rows", n)
+	}
+}
+
+// RunPurger purges stats and SSH events hourly until ctx is done.
+func (h *Handler) RunPurger(ctx context.Context, statsRetention, sshRetention time.Duration) {
+	purge := func() {
+		h.Purge(ctx, statsRetention)
+		h.PurgeSSH(ctx, sshRetention)
+	}
+	purge()
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
@@ -182,7 +198,7 @@ func (h *Handler) RunPurger(ctx context.Context, retention time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			h.Purge(ctx, retention)
+			purge()
 		}
 	}
 }

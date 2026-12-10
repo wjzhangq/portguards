@@ -77,9 +77,10 @@ type Live struct {
 	Procs    json.RawMessage `json:"procs"` // last procs_report data, nil if never sent
 }
 
-// LiveState returns the live state or nil if the client is offline.
+// LiveState returns the live state or nil if the client is offline. A
+// pending client has a live state that is never ready.
 func (h *Hub) LiveState(clientID string) *Live {
-	c := h.conn(clientID)
+	c := h.anyConn(clientID)
 	if c == nil {
 		return nil
 	}
@@ -88,13 +89,15 @@ func (h *Hub) LiveState(clientID string) *Live {
 	return &Live{Ready: c.Ready(), Ports: c.ports, Warnings: c.warnings, Remote: c.remote, BootID: c.hello.BootID, Procs: c.procs}
 }
 
-// OnlineIDs returns the ids of all live clients.
+// OnlineIDs returns the ids of all live, approved clients.
 func (h *Hub) OnlineIDs() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	ids := make([]string, 0, len(h.byID))
-	for id := range h.byID {
-		ids = append(ids, id)
+	for id, c := range h.byID {
+		if c.admitted.Load() {
+			ids = append(ids, id)
+		}
 	}
 	return ids
 }

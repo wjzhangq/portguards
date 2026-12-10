@@ -35,14 +35,10 @@ type Msg struct {
 // Decode unmarshals Data into v.
 func (m Msg) Decode(v any) error { return json.Unmarshal(m.Data, v) }
 
-// Dial connects to wsURL (ws://host/ws) with the bearer token.
+// Dial connects to wsURL (ws://host/ws); the protocol sends no credentials.
 // On HTTP rejection it returns the status code with a nil agent.
-func Dial(ctx context.Context, wsURL, token string) (*Agent, int, error) {
-	h := http.Header{}
-	if token != "" {
-		h.Set("Authorization", "Bearer "+token)
-	}
-	ws, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: h})
+func Dial(ctx context.Context, wsURL string) (*Agent, int, error) {
+	ws, resp, err := websocket.Dial(ctx, wsURL, nil)
 	if err != nil {
 		if resp != nil {
 			return nil, resp.StatusCode, err
@@ -129,3 +125,11 @@ func (a *Agent) Closed(timeout time.Duration) (websocket.StatusCode, error) {
 
 // Close closes the connection normally.
 func (a *Agent) Close() { a.WS.Close(websocket.StatusNormalClosure, "") }
+
+// MAC derives a stable test MAC from an IPv4 address, so tests that use one
+// IP per client also get one MAC per client.
+func MAC(ip string) string {
+	var a, b, c, d int
+	fmt.Sscanf(ip, "%d.%d.%d.%d", &a, &b, &c, &d)
+	return fmt.Sprintf("02:00:%02x:%02x:%02x:%02x", a, b, c, d)
+}

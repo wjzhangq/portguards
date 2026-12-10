@@ -13,12 +13,12 @@ import (
 // ClientView is the admin representation of a client (PRD 4.1).
 type ClientView struct {
 	*store.Client
-	TokenName           string    `json:"token_name"`
 	Online              bool      `json:"online"`
 	SyncState           string    `json:"sync_state"` // synced / pending / failed
 	SuspectedDuplicates []string  `json:"suspected_duplicates"`
 	Live                *hub.Live `json:"live,omitempty"`
 	LastSeen            any       `json:"last_seen_at"`
+	ApprovedAt          any       `json:"approved_at"`
 }
 
 func syncState(c *store.Client) string {
@@ -33,14 +33,6 @@ func syncState(c *store.Client) string {
 
 // ClientViews builds views for all clients; shared with the REST API.
 func ClientViews(ctx context.Context, st *store.Store, h *hub.Hub, rows []store.Client) ([]ClientView, error) {
-	toks, err := st.ListClientTokens(ctx)
-	if err != nil {
-		return nil, err
-	}
-	names := map[int64]string{}
-	for _, t := range toks {
-		names[t.ID] = t.Name
-	}
 	byMachine := map[string][]string{}
 	for _, c := range rows {
 		if c.MachineID != "" {
@@ -50,8 +42,8 @@ func ClientViews(ctx context.Context, st *store.Store, h *hub.Hub, rows []store.
 	out := make([]ClientView, 0, len(rows))
 	for i := range rows {
 		c := &rows[i]
-		v := ClientView{Client: c, TokenName: names[c.TokenID], Online: h.Online(c.ID), SyncState: syncState(c),
-			SuspectedDuplicates: []string{}, LastSeen: nullTime(c.LastSeenAt)}
+		v := ClientView{Client: c, Online: h.Online(c.ID), SyncState: syncState(c),
+			SuspectedDuplicates: []string{}, LastSeen: nullTime(c.LastSeenAt), ApprovedAt: nullTime(c.ApprovedAt)}
 		for _, other := range byMachine[c.MachineID] {
 			if other != c.ID {
 				v.SuspectedDuplicates = append(v.SuspectedDuplicates, other)
@@ -155,7 +147,7 @@ func (s *Server) deleteClient(w http.ResponseWriter, r *http.Request, rc *reqCtx
 	if err := s.Store.DeleteClient(r.Context(), c.ID); err != nil {
 		return err
 	}
-	s.audit(r, rc, c.ID, "client_delete", map[string]string{"client_ip": c.ClientIP}, nil)
+	s.audit(r, rc, c.ID, "client_delete", map[string]string{"mac": c.MAC, "client_ip": c.ClientIP}, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	return nil
 }

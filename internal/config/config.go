@@ -53,6 +53,11 @@ type Stats struct {
 	Retention          Duration `yaml:"retention"`
 }
 
+// SSHAudit configures storage of SSH login events (protocol.md 7.5).
+type SSHAudit struct {
+	Retention Duration `yaml:"retention"`
+}
+
 type Config struct {
 	Listen         string      `yaml:"listen"`
 	Database       string      `yaml:"database"`
@@ -61,6 +66,7 @@ type Config struct {
 	Auth           Auth        `yaml:"auth"`
 	SelfService    SelfService `yaml:"self_service"`
 	Stats          Stats       `yaml:"stats"`
+	SSHAudit       SSHAudit    `yaml:"ssh_audit"`
 }
 
 // Default returns a config populated with PRD section 10 defaults.
@@ -84,7 +90,8 @@ func Default() Config {
 			MacLookupInterval:   Duration(5 * time.Minute),
 			MacLookupMaxAge:     Duration(168 * time.Hour),
 		},
-		Stats: Stats{ReportIntervalSecs: 60, Retention: Duration(720 * time.Hour)},
+		Stats:    Stats{ReportIntervalSecs: 60, Retention: Duration(720 * time.Hour)},
+		SSHAudit: SSHAudit{Retention: Duration(2160 * time.Hour)},
 	}
 }
 

@@ -2,7 +2,6 @@ package hub
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -12,7 +11,6 @@ import (
 	"github.com/wjzhangq/portguards/internal/audit"
 	"github.com/wjzhangq/portguards/internal/policy"
 	"github.com/wjzhangq/portguards/internal/store"
-	"github.com/wjzhangq/portguards/internal/token"
 )
 
 type Options struct {
@@ -48,8 +46,8 @@ type Hub struct {
 	now   func() time.Time
 
 	mu    sync.Mutex
-	byIP  map[string]*Conn
-	byID  map[string]*Conn
+	byMAC map[string]*Conn // every registered connection, pending ones included
+	byID  map[string]*Conn // connections whose client row is known
 	locks map[string]*clientLock
 
 	sessions sync.WaitGroup // running sessions, awaited by Shutdown
@@ -75,7 +73,7 @@ func New(st *store.Store, al *audit.Logger, opts Options) *Hub {
 		opts.MaxQueueBytes = defaultMaxQueueBytes
 	}
 	return &Hub{st: st, audit: al, opts: opts, now: time.Now,
-		byIP: map[string]*Conn{}, byID: map[string]*Conn{}, locks: map[string]*clientLock{}}
+		byMAC: map[string]*Conn{}, byID: map[string]*Conn{}, locks: map[string]*clientLock{}}
 }
 
 // clientLock is a mutex that can be abandoned when the waiter's ctx ends.
@@ -127,30 +125,14 @@ func (h *Hub) lockCount() int {
 	return len(h.locks)
 }
 
-// ServeHTTP authenticates the upgrade request and runs the session.
+// ServeHTTP upgrades without credentials and runs the session; the client
+// is identified by hello.mac and must be approved (protocol.md 3).
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	raw, ok := token.Bearer(r.Header.Get("Authorization"))
-	if !ok {
-		http.Error(w, "missing bearer token", http.StatusUnauthorized)
-		return
-	}
-	tok, err := h.st.ClientTokenByHash(r.Context(), token.Hash(raw))
-	if errors.Is(err, store.ErrNotFound) {
-		http.Error(w, "invalid token", http.StatusUnauthorized)
-		return
-	} else if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	if tok.Status != store.TokenEnabled {
-		http.Error(w, "token "+tok.Status, http.StatusForbidden)
-		return
-	}
 	remote := r.RemoteAddr
 	if h.opts.RealIP != nil {
 		remote = h.opts.RealIP(r)
 	}
-	c := newConn(h, tok.ID, remote)
+	c := newConn(h, remote)
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		OnPingReceived: func(_ ctxT, _ []byte) bool { c.touch(); return true },
 		OnPongReceived: func(_ ctxT, _ []byte) { c.touch() },
@@ -161,30 +143,27 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.SetReadLimit(MaxFrameBytes)
 	c.ws = ws
-	if err := h.st.TouchClientToken(r.Context(), tok.ID, h.now()); err != nil {
-		slog.Warn("touch client token failed", "token_id", tok.ID, "err", err)
-	}
 	h.sessions.Add(1)
 	defer h.sessions.Done()
 	c.run()
 }
 
-// Online reports whether the client has a live connection.
-func (h *Hub) Online(clientID string) bool { return h.conn(clientID) != nil }
+// Online reports whether the client has a live connection, approved or not.
+func (h *Hub) Online(clientID string) bool { return h.anyConn(clientID) != nil }
 
+// conn returns the live connection of an approved client that got welcome.
+// Pending connections are invisible to commands, syncs and reports.
 func (h *Hub) conn(clientID string) *Conn {
+	if c := h.anyConn(clientID); c != nil && c.admitted.Load() {
+		return c
+	}
+	return nil
+}
+
+func (h *Hub) anyConn(clientID string) *Conn {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.byID[clientID]
-}
-
-// CloseToken closes every live connection authenticated with tokenID (4004).
-func (h *Hub) CloseToken(tokenID int64) {
-	for _, c := range h.all() {
-		if c.tokenID == tokenID {
-			c.closeWith(CloseTokenRevoked, "token revoked")
-		}
-	}
 }
 
 // Shutdown closes every connection and waits (up to 5s) for the sessions to
@@ -205,8 +184,8 @@ func (h *Hub) Shutdown() {
 func (h *Hub) all() []*Conn {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	out := make([]*Conn, 0, len(h.byIP))
-	for _, c := range h.byIP {
+	out := make([]*Conn, 0, len(h.byMAC))
+	for _, c := range h.byMAC {
 		out = append(out, c)
 	}
 	return out

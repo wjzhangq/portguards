@@ -5,7 +5,7 @@ portguard 是一个服务器端口访问管理系统。服务端（本项目）�
 ## 功能
 
 - **WebSocket 服务**：客户端守护进程连接上报端口信息，接收策略指令
-- **网页管理界面**：管理员管理客户端、端口策略、Token 和用户
+- **网页管理界面**：管理员审批客户端接入，管理端口策略、API Token 和用户，按机器查看 SSH 登录日志
 - **自助申请**：普通用户自助申请访问某台服务器的某个端口
 - **只读 REST API**：API Token 认证的只读接口，供外部系统查询状态
 
@@ -62,6 +62,9 @@ self_service:
 stats:
   report_interval_secs: 60         # 客户端发送 stats 的间隔
   retention: 720h                  # 保留 30 天的统计历史
+
+ssh_audit:
+  retention: 2160h                 # 保留 90 天的 SSH 登录事件
 ```
 
 ## 客户端配置
@@ -71,8 +74,9 @@ stats:
 ```yaml
 server:
   url: wss://pg.example.com/ws
-  token: pgt_3f9a...    # 从服务端创建客户端 Token
 ```
+
+客户端不需要 token。服务端用客户端连接所用网卡的 MAC 地址识别机器；新机器首次连接后处于“待审批”状态，管理员在网页管理界面批准后才会同步策略和数据。详见 `protocol.md` 第 3 节。
 
 ## Nginx 配置示例
 
@@ -154,7 +158,7 @@ internal/
   reports/                # 统计报告
   selfservice/            # 自助申请服务
   store/                  # 数据库存储层
-  token/                  # Token 管理
+  token/                  # API Token 生成与哈希
   version/                # 版本信息
   webui/                  # 嵌入前端资源
 web/                      # Vue 3 前端代码

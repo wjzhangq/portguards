@@ -21,24 +21,24 @@ var (
 
 // Conn is one live WebSocket session with a client.
 type Conn struct {
-	h       *Hub
-	ws      *websocket.Conn
-	tokenID int64
-	remote  string
+	h      *Hub
+	ws     *websocket.Conn
+	remote string
 
 	// set once after hello
 	hello    Hello
 	helloID  string
 	clientID string
 
-	// owned by the session goroutine
-	offlineReason string
-
 	ctx    context.Context
 	cancel context.CancelFunc
 	last   atomic.Int64 // unix nanos of the last received frame
 	ready  atomic.Bool  // a sync was applied successfully
-	work   chan Envelope
+	// admitted is set once the client is approved and welcome is about to be
+	// sent; before that the connection only waits for a decision.
+	admitted atomic.Bool
+	decision chan string // approval decided by an admin while pending
+	work     chan Envelope
 
 	queuedBytes atomic.Int64 // payload bytes in work, owned by readLoop/worker
 
@@ -47,21 +47,22 @@ type Conn struct {
 
 	closeOnce sync.Once
 
-	stateMu  sync.Mutex
-	ports    json.RawMessage // last ports_report data
-	warnings []string        // last sync_result warnings
-	sampling json.RawMessage // last known sampling availability
-	procs    json.RawMessage // last procs_report data
+	stateMu       sync.Mutex
+	offlineReason string          // why the client is going offline; "" means disconnected
+	ports         json.RawMessage // last ports_report data
+	warnings      []string        // last sync_result warnings
+	sampling      json.RawMessage // last known sampling availability
+	procs         json.RawMessage // last procs_report data
 
 	// sync coalescing - per-connection sync request channel
 	syncReq chan struct{}
 }
 
-func newConn(h *Hub, tokenID int64, remote string) *Conn {
+func newConn(h *Hub, remote string) *Conn {
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &Conn{h: h, tokenID: tokenID, remote: remote, ctx: ctx, cancel: cancel,
+	c := &Conn{h: h, remote: remote, ctx: ctx, cancel: cancel,
 		work: make(chan Envelope, 64), pending: map[string]chan Envelope{},
-		syncReq: make(chan struct{}, 1)}
+		syncReq: make(chan struct{}, 1), decision: make(chan string, 1)}
 	c.touch()
 	return c
 }
@@ -164,7 +165,7 @@ func (c *Conn) readLoop() {
 			return
 		}
 		if !bucket.take(time.Now()) {
-			slog.Warn("client message rate exceeded", "client_ip", c.hello.ClientIP)
+			slog.Warn("client message rate exceeded", "mac", c.hello.MAC)
 			c.closeWith(websocket.StatusPolicyViolation, "message rate exceeded")
 			return
 		}
@@ -182,14 +183,14 @@ func (c *Conn) readLoop() {
 		}
 		n := int64(len(env.Data))
 		if c.queuedBytes.Add(n) > c.h.opts.MaxQueueBytes {
-			slog.Warn("client message queue too large", "client_ip", c.hello.ClientIP)
+			slog.Warn("client message queue too large", "mac", c.hello.MAC)
 			c.closeWith(websocket.StatusTryAgainLater, "message queue full")
 			return
 		}
 		select {
 		case c.work <- env:
 		default:
-			slog.Warn("client message queue full", "client_ip", c.hello.ClientIP)
+			slog.Warn("client message queue full", "mac", c.hello.MAC)
 			c.closeWith(websocket.StatusTryAgainLater, "message queue full")
 			return
 		}
@@ -210,7 +211,7 @@ func (c *Conn) read() (Envelope, error) {
 		}
 		var env Envelope
 		if err := json.Unmarshal(b, &env); err != nil || env.Type == "" {
-			slog.Debug("ignoring malformed message", "client_ip", c.hello.ClientIP)
+			slog.Debug("ignoring malformed message", "mac", c.hello.MAC)
 			continue
 		}
 		return env, nil
@@ -243,7 +244,7 @@ func (c *Conn) ping() {
 	ctx, cancel := context.WithTimeout(c.ctx, c.h.opts.PingInterval)
 	defer cancel()
 	if err := c.ws.Ping(ctx); err != nil {
-		slog.Debug("ping failed", "client_ip", c.hello.ClientIP, "err", err)
+		slog.Debug("ping failed", "mac", c.hello.MAC, "err", err)
 	}
 }
 
@@ -268,6 +269,15 @@ func (b *bucket) take(now time.Time) bool {
 	return true
 }
 
-// SetOfflineReason records why the client is about to disconnect. It must be
-// called from the connection's worker (e.g. inside OnReport).
-func (c *Conn) SetOfflineReason(r string) { c.offlineReason = r }
+// SetOfflineReason records why the client is about to disconnect.
+func (c *Conn) SetOfflineReason(r string) {
+	c.stateMu.Lock()
+	c.offlineReason = r
+	c.stateMu.Unlock()
+}
+
+func (c *Conn) getOfflineReason() string {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	return c.offlineReason
+}

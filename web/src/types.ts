@@ -62,6 +62,8 @@ export interface SelfPorts {
 
 export type Mode = 'deny' | 'allow' | 'monitor'
 export type SyncState = 'synced' | 'pending' | 'failed'
+/** Admin approval of a client MAC (protocol.md 3); distinct from SyncState's "pending". */
+export type Approval = 'pending' | 'approved' | 'rejected'
 
 export interface Sampling {
   enabled?: boolean
@@ -105,8 +107,18 @@ export interface LiveState {
   boot_id: string
 }
 
+export interface Interface {
+  name: string
+  mac: string
+  ipv4?: string[] | null
+}
+
 export interface ClientView {
   client_id: string
+  mac: string
+  approval: Approval
+  approved_by: string
+  approved_at: string | null
   client_ip: string
   machine_id: string
   hostname: string
@@ -115,8 +127,6 @@ export interface ClientView {
   interfaces: unknown
   capabilities: unknown
   protected_ports: number[] | null
-  token_id: number
-  token_name: string
   remote_addr: string
   remark: string
   self_service: boolean
@@ -125,6 +135,8 @@ export interface ClientView {
   revision: number
   applied_revision: number
   acked_seq: number
+  ssh_acked_seq: number
+  ssh_dropped: number
   sync_error: string
   alert: string
   offline_reason: string
@@ -218,15 +230,25 @@ export interface User {
   is_initial_admin: boolean
 }
 
-export interface ClientToken {
+export interface SshEvent {
   id: number
-  name: string
-  created_by: string
-  created_at: string
-  status: 'enabled' | 'disabled' | 'revoked'
-  last_used_at: string | null
-  client_count: number
-  viewable: boolean
+  seq: number
+  at: string
+  result: 'success' | 'failure'
+  user: string
+  src_ip: string
+  src_port: number
+  method: string
+  key_fingerprint: string
+  reason: string
+  sshd_pid: number
+  received_at: string
+}
+
+export interface SshEventsPage {
+  total: number
+  dropped: number
+  events: SshEvent[] | null
 }
 
 export interface APIToken {

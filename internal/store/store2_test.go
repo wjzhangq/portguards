@@ -29,23 +29,27 @@ func TestAPITokens(t *testing.T) {
 
 func TestClients(t *testing.T) {
 	s := openTest(t)
-	tokID, _ := s.CreateClientToken(ctx, "t", "h", "", "admin")
 	c := &Client{
-		ClientIP: "10.0.0.5", MachineID: "m1", Hostname: "web-01", TokenID: tokID,
+		MAC: "00:16:3e:01:02:03", ClientIP: "10.0.0.5", MachineID: "m1", Hostname: "web-01",
 		Policy: []byte(`{"default_mode":"allow"}`), Revision: 42, HasPolicy: true,
 		Interfaces: []byte(`[]`), Capabilities: []byte(`{}`), ProtectedPorts: []byte(`[22]`),
 	}
 	if err := s.CreateClient(ctx, c); err != nil {
 		t.Fatal(err)
 	}
-	if c.ID == "" || c.CreatedAt.IsZero() {
+	if c.ID == "" || c.CreatedAt.IsZero() || c.Approval != ApprovalPending {
 		t.Fatalf("id/created not set: %+v", c)
 	}
 	dup := *c
 	if err := s.CreateClient(ctx, &dup); !errors.Is(err, ErrConflict) {
-		t.Fatalf("duplicate client_ip: %v", err)
+		t.Fatalf("duplicate mac: %v", err)
 	}
-	got, err := s.ClientByIP(ctx, "10.0.0.5")
+	sameIP := &Client{MAC: "00:16:3e:01:02:04", ClientIP: "10.0.0.5", Policy: []byte(`{}`)}
+	if err := s.CreateClient(ctx, sameIP); err != nil {
+		t.Fatalf("client_ip is no longer unique: %v", err)
+	}
+	s.DeleteClient(ctx, sameIP.ID)
+	got, err := s.ClientByMAC(ctx, "00:16:3e:01:02:03")
 	if err != nil || got.ID != c.ID || string(got.Policy) != `{"default_mode":"allow"}` {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -56,11 +60,13 @@ func TestClients(t *testing.T) {
 	got.Remark = "db"
 	got.SelfService = true
 	got.HasPolicy = false
+	got.Approval, got.ApprovedBy, got.ApprovedAt = ApprovalApproved, "admin", time.Unix(1700000000, 0)
 	if err := s.UpdateClient(ctx, got); err != nil {
 		t.Fatal(err)
 	}
 	again, _ := s.ClientByID(ctx, c.ID)
-	if again.Hostname != "web-02" || again.Revision != 43 || again.AckedSeq != 7 || !again.SelfService || again.Remark != "db" || again.HasPolicy {
+	if again.Hostname != "web-02" || again.Revision != 43 || again.AckedSeq != 7 || !again.SelfService || again.Remark != "db" || again.HasPolicy ||
+		again.Approval != ApprovalApproved || again.ApprovedBy != "admin" || again.ApprovedAt.Unix() != 1700000000 {
 		t.Fatalf("update lost: %+v", again)
 	}
 	if err := s.UpdateClientFields(ctx, c.ID, Fields{"has_policy": true, "revision": 50}); err != nil {
@@ -75,10 +81,6 @@ func TestClients(t *testing.T) {
 	list, _ := s.ListClients(ctx)
 	if len(list) != 1 {
 		t.Fatal(list)
-	}
-	n, _ := s.CountClientsByToken(ctx)
-	if n[tokID] != 1 {
-		t.Fatalf("count by token: %v", n)
 	}
 	if err := s.DeleteClient(ctx, c.ID); err != nil {
 		t.Fatal(err)

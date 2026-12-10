@@ -1,7 +1,6 @@
 package web
 
 import (
-	"context"
 	"strconv"
 	"strings"
 	"testing"
@@ -97,41 +96,5 @@ func TestSelfAddressesCRUDAndApply(t *testing.T) {
 		map[string]any{"client_id": id, "port": 8080, "address_id": created.ID}, nil)
 	if code != 400 || !strings.Contains(b, "MAC") {
 		t.Fatalf("mac_only: %d %s", code, b)
-	}
-}
-
-func TestClientTokenView(t *testing.T) {
-	e := newEnv(t)
-	adm := e.login("admin")
-	var created struct {
-		ID    int64  `json:"id"`
-		Token string `json:"token"`
-	}
-	adm.do("POST", "/api/web/client-tokens", map[string]any{"name": "prod"}, &created)
-	path := "/api/web/client-tokens/" + strconv.FormatInt(created.ID, 10) + "/token"
-	var view struct {
-		Token string `json:"token"`
-	}
-	if code, b := adm.do("GET", path, nil, &view); code != 200 || view.Token != created.Token {
-		t.Fatalf("view: %d %s", code, b)
-	}
-	if code, _ := e.login("bob").do("GET", path, nil, nil); code != 403 {
-		t.Fatalf("user view: %d", code)
-	}
-	_, list := adm.do("GET", "/api/web/client-tokens", nil, nil)
-	if strings.Contains(list, created.Token) || !strings.Contains(list, `"viewable":true`) {
-		t.Fatalf("list leaks plaintext or lacks viewable: %s", list)
-	}
-	oldID, _ := e.deps.Store.CreateClientToken(context.Background(), "old", "h-old", "", "admin")
-	code, b := adm.do("GET", "/api/web/client-tokens/"+strconv.FormatInt(oldID, 10)+"/token", nil, nil)
-	if code != 404 || !strings.Contains(b, "not_viewable") {
-		t.Fatalf("old token: %d %s", code, b)
-	}
-	if code, _ := adm.do("GET", "/api/web/client-tokens/99999/token", nil, nil); code != 404 {
-		t.Fatalf("missing: %d", code)
-	}
-	_, audit := adm.do("GET", "/api/web/audit?action=client_token_view", nil, nil)
-	if !strings.Contains(audit, "client_token_view") {
-		t.Fatalf("audit: %s", audit)
 	}
 }

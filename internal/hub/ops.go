@@ -15,7 +15,7 @@ import (
 func (h *Hub) handleOp(c *Conn, ph *phase, env Envelope) bool {
 	var op Op
 	if err := json.Unmarshal(env.Data, &op); err != nil || op.Seq <= 0 {
-		slog.Warn("ignoring malformed op", "client_ip", c.hello.ClientIP)
+		slog.Warn("ignoring malformed op", "mac", c.hello.MAC)
 		return false
 	}
 	ctx := context.Background()
@@ -121,6 +121,6 @@ func (h *Hub) auditOp(ctx context.Context, c *Conn, op Op, res OpResult, rev int
 	if res.Reason != "" {
 		detail["reason"] = res.Reason
 	}
-	h.audit.Log(ctx, audit.Entry{Actor: audit.ClientActor(c.hello.ClientIP), ClientID: c.clientID,
+	h.audit.Log(ctx, audit.Entry{Actor: audit.ClientActor(c.hello.MAC), ClientID: c.clientID,
 		Action: "op", Detail: detail, OK: res.Accepted})
 }

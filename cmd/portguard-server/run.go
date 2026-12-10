@@ -62,12 +62,12 @@ func run(cfg *config.Config) error {
 	rep := reports.New(st, al)
 	rep.OnRuleHits = self.OnRuleHits
 	h.OnReport = rep.Hook
-	go rep.RunPurger(ctx, cfg.Stats.Retention.D())
+	go rep.RunPurger(ctx, cfg.Stats.Retention.D(), cfg.SSHAudit.Retention.D())
 
 	mux := http.NewServeMux()
 	mux.Handle("/ws", h)
 	ws := web.New(&web.Deps{Cfg: cfg, Store: st, Audit: al, Auth: authSvc, RealIP: rip, Hub: h,
-		Self: self, OnUserDeleted: self.RevokeUser, OnClientTokenBlocked: h.CloseToken})
+		Self: self, OnUserDeleted: self.RevokeUser})
 	mux.Handle("/api/web/", ws.Handler())
 	mux.Handle("/api/v1/", ws.APIHandler())
 	mux.Handle("/", webui.Handler())

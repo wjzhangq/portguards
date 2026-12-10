@@ -15,10 +15,10 @@ const ProtocolVersion = 1
 const (
 	CloseHelloTimeout  = 4001
 	CloseReplaced      = 4003
-	CloseTokenRevoked  = 4004
+	CloseRevoked       = 4004 // approval revoked or client deleted during the session
 	CloseUnsupported   = 4008
 	CloseHeartbeat     = 4009
-	CloseIPConflict    = 4010
+	CloseRejected      = 4011
 	MaxFrameBytes      = 1 << 20
 	defaultStatsPeriod = 60
 )
@@ -36,6 +36,7 @@ type Hello struct {
 	Protocol       int             `json:"protocol"`
 	AgentVersion   string          `json:"agent_version"`
 	Hostname       string          `json:"hostname"`
+	MAC            string          `json:"mac"`
 	ClientIP       string          `json:"client_ip"`
 	Interfaces     json.RawMessage `json:"interfaces"`
 	MachineID      string          `json:"machine_id"`
@@ -43,6 +44,7 @@ type Hello struct {
 	Kernel         string          `json:"kernel"`
 	Revision       int64           `json:"revision"`
 	LastSeq        int64           `json:"last_seq"`
+	SSHLastSeq     int64           `json:"ssh_last_seq"`
 	Capabilities   json.RawMessage `json:"capabilities"`
 	ProtectedPorts []int           `json:"protected_ports"`
 }
@@ -51,8 +53,16 @@ type Welcome struct {
 	Protocol          int    `json:"protocol"`
 	ClientID          string `json:"client_id"`
 	AckedSeq          int64  `json:"acked_seq"`
+	SSHAckedSeq       int64  `json:"ssh_acked_seq"`
 	StatsIntervalSecs int    `json:"stats_interval_secs"`
 	SnapshotRequired  bool   `json:"snapshot_required,omitempty"`
+}
+
+// Pending answers the hello of a MAC that is not approved (protocol.md 3.3).
+type Pending struct {
+	ClientID string `json:"client_id"`
+	Status   string `json:"status"`
+	Message  string `json:"message"`
 }
 
 type Op struct {
@@ -132,4 +142,29 @@ const maxProcRows = 1024
 type ProcsReport struct {
 	Procs     []ProcRow `json:"procs"`
 	Truncated bool      `json:"truncated"`
+}
+
+// SSHEvent is one SSH login attempt (protocol.md 7.5).
+type SSHEvent struct {
+	Seq            int64  `json:"seq"`
+	At             string `json:"at"`
+	Result         string `json:"result"`
+	User           string `json:"user"`
+	SrcIP          string `json:"src_ip"`
+	SrcPort        int    `json:"src_port"`
+	Method         string `json:"method"`
+	KeyFingerprint string `json:"key_fingerprint,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	SSHDPid        int    `json:"sshd_pid"`
+}
+
+// SSHEvents is the body of an ssh_events message.
+type SSHEvents struct {
+	Dropped int64      `json:"dropped"`
+	Events  []SSHEvent `json:"events"`
+}
+
+// SSHAck is the body of an ssh_ack message.
+type SSHAck struct {
+	AckedSeq int64 `json:"acked_seq"`
 }

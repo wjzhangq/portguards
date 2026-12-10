@@ -45,6 +45,7 @@ func (c *Config) Validate() error {
 		"self_service.mac_lookup_interval":   c.SelfService.MacLookupInterval,
 		"self_service.mac_lookup_max_age":    c.SelfService.MacLookupMaxAge,
 		"stats.retention":                    c.Stats.Retention,
+		"ssh_audit.retention":                c.SSHAudit.Retention,
 	} {
 		if d <= 0 {
 			add("%s must be positive", name)

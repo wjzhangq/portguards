@@ -30,7 +30,8 @@ func TestClientListAndDetail(t *testing.T) {
 	}
 	var detail map[string]any
 	adm.do("GET", "/api/web/clients/"+id, nil, &detail)
-	if detail["policy"] == nil || detail["token_name"] != "t-10.0.0.5" {
+	if detail["policy"] == nil || detail["mac"] != "02:00:0a:00:00:05" || detail["approval"] != "approved" ||
+		detail["approved_by"] != "admin" || detail["approved_at"] == nil {
 		t.Fatalf("detail: %v", detail)
 	}
 	normal := e.login("bob")

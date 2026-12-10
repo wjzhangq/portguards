@@ -1,8 +1,12 @@
 package web
 
 import (
+	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wjzhangq/portguards/internal/audit"
 	"github.com/wjzhangq/portguards/internal/store"
@@ -93,4 +97,30 @@ func (s *Server) setAPITokenStatus(w http.ResponseWriter, r *http.Request, rc *r
 		Detail: map[string]any{"id": id}, OK: true})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	return nil
+}
+
+func tokenName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 64 {
+		return "", badRequest("名称不能为空且不超过 64 个字符")
+	}
+	return name, nil
+}
+
+func pathID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		return 0, badRequest("id 不合法")
+	}
+	return id, nil
+}
+
+func tokenStatusErr(err error) error {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return errf(http.StatusNotFound, "not_found", "Token 不存在")
+	case errors.Is(err, store.ErrConflict):
+		return errf(http.StatusConflict, "conflict", "Token 已吊销，不可恢复")
+	}
+	return err
 }

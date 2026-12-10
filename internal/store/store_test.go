@@ -78,28 +78,3 @@ func TestUsers(t *testing.T) {
 		t.Fatalf("delete twice: %v", err)
 	}
 }
-
-func TestClientTokens(t *testing.T) {
-	s := openTest(t)
-	id, err := s.CreateClientToken(ctx, "prod", "hash1", "", "admin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tok, err := s.ClientTokenByHash(ctx, "hash1")
-	if err != nil || tok.ID != id || tok.Status != TokenEnabled {
-		t.Fatalf("by hash: %+v %v", tok, err)
-	}
-	if err := s.SetClientTokenStatus(ctx, id, TokenRevoked); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetClientTokenStatus(ctx, id, TokenEnabled); !errors.Is(err, ErrConflict) {
-		t.Fatalf("revoked token must not be re-enabled: %v", err)
-	}
-	if err := s.TouchClientToken(ctx, id, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	list, _ := s.ListClientTokens(ctx)
-	if len(list) != 1 || list[0].LastUsedAt.IsZero() {
-		t.Fatalf("list: %+v", list)
-	}
-}

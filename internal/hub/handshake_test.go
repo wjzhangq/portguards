@@ -10,21 +10,6 @@ import (
 	"github.com/wjzhangq/portguards/internal/store"
 )
 
-func TestAuthRejection(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	if _, code, _ := hubtest.Dial(ctx, e.url, ""); code != 401 {
-		t.Fatalf("no token: %d", code)
-	}
-	if _, code, _ := hubtest.Dial(ctx, e.url, "sk_wrong"); code != 401 {
-		t.Fatalf("bad token: %d", code)
-	}
-	e.st.SetClientTokenStatus(ctx, e.tokID, store.TokenDisabled)
-	if _, code, _ := hubtest.Dial(ctx, e.url, e.tok); code != 403 {
-		t.Fatalf("disabled token: %d", code)
-	}
-}
-
 func TestFirstJoinStoresSnapshot(t *testing.T) {
 	e := newEnv(t)
 	e.join("10.0.0.5", "m1")
@@ -33,7 +18,8 @@ func TestFirstJoinStoresSnapshot(t *testing.T) {
 		c, _ = e.st.ClientByIP(context.Background(), "10.0.0.5")
 		return c != nil && c.AppliedRevision == 42
 	})
-	if !c.HasPolicy || c.Revision != 42 || c.AckedSeq != 126 || c.MachineID != "m1" || c.TokenID != e.tokID || c.Hostname != "web-01" {
+	if !c.HasPolicy || c.Revision != 42 || c.AckedSeq != 126 || c.MachineID != "m1" || c.Hostname != "web-01" ||
+		c.MAC != hubtest.MAC("10.0.0.5") || c.Approval != store.ApprovalApproved || c.ApprovedBy != "admin" {
 		t.Fatalf("client row: %+v", c)
 	}
 	if !e.hub.Online(c.ID) {
@@ -53,6 +39,17 @@ func TestHelloErrors(t *testing.T) {
 	a.Send("hello", h)
 	if code, _ := a.Closed(wait); code != CloseHelloTimeout {
 		t.Fatalf("missing client_ip: %d", code)
+	}
+	for _, bad := range []map[string]any{{"mac": ""}, {"mac": "not-a-mac"}, {"mac": "00:11:22:33:44:55:66:77"}, {"hostname": ""}} {
+		a = e.dial()
+		h = hello("10.0.0.5", "m1", 0, 0)
+		for k, v := range bad {
+			h[k] = v
+		}
+		a.Send("hello", h)
+		if code, _ := a.Closed(wait); code != CloseHelloTimeout {
+			t.Fatalf("%v: %d", bad, code)
+		}
 	}
 	a = e.dial()
 	h = hello("10.0.0.5", "m1", 0, 0)
@@ -75,38 +72,6 @@ func TestBinaryFrameRejected(t *testing.T) {
 	a.WS.Write(context.Background(), websocket.MessageBinary, []byte{1, 2})
 	if code, _ := a.Closed(wait); code != websocket.StatusUnsupportedData {
 		t.Fatalf("binary: %d", code)
-	}
-}
-
-func TestClientIPConflict(t *testing.T) {
-	e := newEnv(t)
-	old := e.join("10.0.0.5", "m1")
-	// different machine: new connection rejected, old untouched
-	intruder := e.dial()
-	intruder.Send("hello", hello("10.0.0.5", "m2", 0, 0))
-	if code, _ := intruder.Closed(wait); code != CloseIPConflict {
-		t.Fatalf("conflict: %d", code)
-	}
-	// same machine: old replaced
-	newer := e.dial()
-	newer.Send("hello", hello("10.0.0.5", "m1", 42, 126))
-	mustMsg(t)(newer.Expect("welcome", wait))
-	if code, _ := old.Closed(wait); code != CloseReplaced {
-		t.Fatalf("replaced: %d", code)
-	}
-	e.syncOK(newer, 42)
-	logs, _, _ := e.st.QueryAudit(context.Background(), store.AuditFilter{Action: "ip_conflict"})
-	if len(logs) != 1 {
-		t.Fatalf("ip_conflict audit: %+v", logs)
-	}
-}
-
-func TestTokenRevokeClosesConnections(t *testing.T) {
-	e := newEnv(t)
-	a := e.join("10.0.0.5", "m1")
-	e.hub.CloseToken(e.tokID)
-	if code, _ := a.Closed(wait); code != CloseTokenRevoked {
-		t.Fatalf("revoke: %d", code)
 	}
 }
 

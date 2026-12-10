@@ -20,7 +20,7 @@ func (c *Conn) worker(ph *phase) {
 			return
 		case <-deadline.C:
 			if ph.waiting() {
-				slog.Warn("client did not finish op catch-up", "client_ip", c.hello.ClientIP)
+				slog.Warn("client did not finish op catch-up", "mac", c.hello.MAC)
 				c.closeWith(CloseHelloTimeout, "op catch-up timeout")
 				return
 			}
@@ -51,10 +51,12 @@ func (c *Conn) dispatch(ph *phase, env Envelope) {
 		if c.h.OnReport != nil {
 			c.h.OnReport(c, env)
 		}
+	case "ssh_events":
+		c.h.handleSSHEvents(c, env)
 	case "procs_report":
 		var rep ProcsReport
 		if err := json.Unmarshal(env.Data, &rep); err != nil || rep.Procs == nil || len(rep.Procs) > maxProcRows {
-			slog.Debug("ignoring invalid procs_report", "client_ip", c.hello.ClientIP)
+			slog.Debug("ignoring invalid procs_report", "mac", c.hello.MAC)
 			return
 		}
 		c.stateMu.Lock()

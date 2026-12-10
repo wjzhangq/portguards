@@ -13,7 +13,7 @@ import (
 const System = "system"
 
 // ClientActor is the actor name for operations reported by a client.
-func ClientActor(clientIP string) string { return "client:" + clientIP }
+func ClientActor(mac string) string { return "client:" + mac }
 
 type Entry struct {
 	Actor    string

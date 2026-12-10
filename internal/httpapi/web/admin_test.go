@@ -1,7 +1,6 @@
 package web
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/wjzhangq/portguards/internal/token"
@@ -50,39 +49,6 @@ func TestUserManagement(t *testing.T) {
 	}
 	if len(deleted) != 1 || deleted[0] != "bob" {
 		t.Fatalf("hook: %v", deleted)
-	}
-}
-
-func TestClientTokens(t *testing.T) {
-	e := newEnv(t)
-	var blocked []int64
-	e.deps.OnClientTokenBlocked = func(id int64) { blocked = append(blocked, id) }
-	adm := e.login("admin")
-	var created struct {
-		ID    int64  `json:"id"`
-		Token string `json:"token"`
-	}
-	if code, _ := adm.do("POST", "/api/web/client-tokens", map[string]any{"name": "prod"}, &created); code != 200 || !strings.HasPrefix(created.Token, "sk_") {
-		t.Fatalf("create: %d %+v", code, created)
-	}
-	if tok, err := e.deps.Store.ClientTokenByHash(t.Context(), token.Hash(created.Token)); err != nil || tok.Name != "prod" || tok.CreatedBy != "admin" {
-		t.Fatalf("stored hash: %+v %v", tok, err)
-	}
-	_, body := adm.do("GET", "/api/web/client-tokens", nil, nil)
-	if strings.Contains(body, created.Token) || !strings.Contains(body, `"client_count":0`) {
-		t.Fatalf("list must not leak token: %s", body)
-	}
-	path := "/api/web/client-tokens/" + itoa(int(created.ID)) + "/status"
-	if code, _ := adm.do("POST", path, map[string]any{"status": "disabled"}, nil); code != 200 {
-		t.Fatalf("disable: %d", code)
-	}
-	adm.do("POST", path, map[string]any{"status": "enabled"}, nil)
-	adm.do("POST", path, map[string]any{"status": "revoked"}, nil)
-	if code, _ := adm.do("POST", path, map[string]any{"status": "enabled"}, nil); code != 409 {
-		t.Fatalf("re-enable revoked: %d", code)
-	}
-	if len(blocked) != 2 {
-		t.Fatalf("hook must fire on disable and revoke: %v", blocked)
 	}
 }
 

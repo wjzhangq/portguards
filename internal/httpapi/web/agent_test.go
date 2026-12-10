@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wjzhangq/portguards/internal/hub"
 	"github.com/wjzhangq/portguards/internal/hub/hubtest"
-	"github.com/wjzhangq/portguards/internal/token"
 )
 
 const agentPolicy = `{"default_mode":"allow","ports":[{"port":8080,"mode":"deny","whitelist":[{"ip":"10.0.0.0/24"}]},{"port":9000,"mode":"monitor"}]}`
@@ -16,15 +16,13 @@ type rawMsg string
 
 func (r rawMsg) MarshalJSON() ([]byte, error) { return []byte(r), nil }
 
-// agent connects a fake client for ip, completes the snapshot handshake and
-// returns it with its client id.
-func (e *env) agent(ip, machine string, caps map[string]any) (*hubtest.Agent, string) {
+// dialAgent connects a fake client and sends hello for ip (MAC derived
+// from ip).
+func (e *env) dialAgent(ip, machine string, caps map[string]any) *hubtest.Agent {
 	t := e.t
 	t.Helper()
-	tok := token.New()
-	e.deps.Store.CreateClientToken(context.Background(), "t-"+ip, token.Hash(tok), tok, "admin")
 	url := "ws" + strings.TrimPrefix(e.srv.URL, "http") + "/ws"
-	a, _, err := hubtest.Dial(context.Background(), url, tok)
+	a, _, err := hubtest.Dial(context.Background(), url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +30,31 @@ func (e *env) agent(ip, machine string, caps map[string]any) (*hubtest.Agent, st
 	if caps == nil {
 		caps = map[string]any{"sampling": true, "rule_hits": true}
 	}
-	a.Send("hello", map[string]any{"protocol": 1, "hostname": "host-" + ip, "client_ip": ip, "machine_id": machine,
-		"boot_id": "b1", "revision": 1, "last_seq": 0, "capabilities": caps, "protected_ports": []int{22}})
+	a.Send("hello", map[string]any{"protocol": 1, "hostname": "host-" + ip, "mac": hubtest.MAC(ip), "client_ip": ip,
+		"machine_id": machine, "boot_id": "b1", "revision": 1, "last_seq": 0, "capabilities": caps,
+		"protected_ports": []int{22}})
+	return a
+}
+
+// pendingID reads the pending answer and returns the client id.
+func pendingID(t tester, a *hubtest.Agent) string {
+	t.Helper()
+	var p struct {
+		ClientID string `json:"client_id"`
+	}
+	json.Unmarshal(expect(t, a, "pending").Data, &p)
+	return p.ClientID
+}
+
+// agent connects a fake client for ip, gets it approved, completes the
+// snapshot handshake and returns it with its client id.
+func (e *env) agent(ip, machine string, caps map[string]any) (*hubtest.Agent, string) {
+	t := e.t
+	t.Helper()
+	a := e.dialAgent(ip, machine, caps)
+	if _, err := e.deps.Hub.SetApproval(context.Background(), pendingID(t, a), "admin", hub.ActionApprove); err != nil {
+		t.Fatal(err)
+	}
 	w := expect(t, a, "welcome")
 	var wel struct {
 		ClientID string `json:"client_id"`

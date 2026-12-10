@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wjzhangq/portguards/internal/hub/hubtest"
 	"github.com/wjzhangq/portguards/internal/store"
 )
 
@@ -45,7 +46,7 @@ func TestReconnectCatchUp(t *testing.T) {
 		t.Fatalf("merged policy: %+v", p.Port(8080))
 	}
 	logs, total, _ := e.st.QueryAudit(context.Background(), store.AuditFilter{Action: "op"})
-	if total != 3 || logs[0].OK || logs[0].Actor != "client:10.0.0.5" {
+	if total != 3 || logs[0].OK || logs[0].Actor != "client:"+hubtest.MAC("10.0.0.5") {
 		t.Fatalf("op audit (incl. rejected): %+v", logs)
 	}
 }
@@ -102,6 +103,7 @@ func TestSnapshotNeverArrivedRetries(t *testing.T) {
 	e := newEnv(t)
 	a := e.dial()
 	a.Send("hello", hello("10.0.0.7", "m1", 0, 3))
+	e.approveNext(a)
 	mustMsg(t)(a.Expect("welcome", wait))
 	a.Close()
 	c, err := e.st.ClientByIP(context.Background(), "10.0.0.7")

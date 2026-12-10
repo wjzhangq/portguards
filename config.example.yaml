@@ -22,3 +22,6 @@ self_service:
 stats:
   report_interval_secs: 60         # sent as welcome.stats_interval_secs
   retention: 720h                  # keep 30 days of stats history
+
+ssh_audit:
+  retention: 2160h                 # keep 90 days of SSH login events

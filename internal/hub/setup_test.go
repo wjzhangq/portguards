@@ -12,18 +12,15 @@ import (
 	"github.com/wjzhangq/portguards/internal/hub/hubtest"
 	"github.com/wjzhangq/portguards/internal/policy"
 	"github.com/wjzhangq/portguards/internal/store"
-	"github.com/wjzhangq/portguards/internal/token"
 )
 
 const wait = 3 * time.Second
 
 type env struct {
-	t     *testing.T
-	hub   *Hub
-	st    *store.Store
-	url   string
-	tok   string
-	tokID int64
+	t   *testing.T
+	hub *Hub
+	st  *store.Store
+	url string
 }
 
 func newEnv(t *testing.T, mod ...func(*Options)) *env {
@@ -41,14 +38,12 @@ func newEnv(t *testing.T, mod ...func(*Options)) *env {
 	h := New(st, audit.New(st), opts)
 	srv := httptest.NewServer(h)
 	t.Cleanup(func() { h.Shutdown(); srv.Close() })
-	tok := token.New()
-	id, _ := st.CreateClientToken(context.Background(), "t", token.Hash(tok), tok, "admin")
-	return &env{t: t, hub: h, st: st, url: "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws", tok: tok, tokID: id}
+	return &env{t: t, hub: h, st: st, url: "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"}
 }
 
 func (e *env) dial() *hubtest.Agent {
 	e.t.Helper()
-	a, code, err := hubtest.Dial(context.Background(), e.url, e.tok)
+	a, code, err := hubtest.Dial(context.Background(), e.url)
 	if err != nil {
 		e.t.Fatalf("dial: %d %v", code, err)
 	}
@@ -58,9 +53,10 @@ func (e *env) dial() *hubtest.Agent {
 
 func hello(ip, machine string, rev, lastSeq int64) map[string]any {
 	return map[string]any{"protocol": 1, "agent_version": "0.3.0", "hostname": "web-01", "client_ip": ip,
+		"mac":        hubtest.MAC(ip),
 		"machine_id": machine, "boot_id": "b1", "kernel": "6.12", "revision": rev, "last_seq": lastSeq,
 		"capabilities": map[string]any{"sampling": true, "rule_hits": true}, "protected_ports": []int{22},
-		"interfaces": []any{map[string]any{"name": "eth0", "mac": "00:16:3e:01:02:03", "ipv4": []string{ip + "/24"}}}}
+		"interfaces": []any{map[string]any{"name": "eth0", "mac": hubtest.MAC(ip), "ipv4": []string{ip + "/24"}}}}
 }
 
 // mustMsg adapts a (Msg, error) result for inline use in tests.
@@ -76,12 +72,32 @@ func mustMsg(t *testing.T) func(hubtest.Msg, error) hubtest.Msg {
 
 const localPolicy = `{"default_mode":"allow","ports":[{"port":8080,"mode":"deny","whitelist":[{"ip":"10.0.0.0/24"}]},{"port":9000,"mode":"monitor"}]}`
 
-// join runs the first-connection snapshot flow and returns a ready agent.
+// approveNext expects pending for a new MAC, approves it and returns the
+// pending message.
+func (e *env) approveNext(a *hubtest.Agent) hubtest.Msg {
+	e.t.Helper()
+	m := mustMsg(e.t)(a.Expect("pending", wait))
+	var p Pending
+	m.Decode(&p)
+	if p.Status != "pending" || !strings.HasPrefix(p.ClientID, "agt_") {
+		e.t.Fatalf("pending: %s", m.Data)
+	}
+	if _, err := e.hub.SetApproval(context.Background(), p.ClientID, "admin", ActionApprove); err != nil {
+		e.t.Fatal(err)
+	}
+	return m
+}
+
+// join runs the first-connection approval and snapshot flow and returns a
+// ready agent.
 func (e *env) join(ip, machine string) *hubtest.Agent {
 	t := e.t
 	t.Helper()
 	a := e.dial()
 	hid := a.Send("hello", hello(ip, machine, 41, 125))
+	if p := e.approveNext(a); p.ReplyTo != hid {
+		t.Fatalf("pending reply_to=%s", p.ReplyTo)
+	}
 	w := mustMsg(t)(a.Expect("welcome", wait))
 	var wel Welcome
 	w.Decode(&wel)

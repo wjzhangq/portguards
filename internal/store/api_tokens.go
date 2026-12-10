@@ -6,6 +6,13 @@ import (
 	"time"
 )
 
+// API token statuses.
+const (
+	TokenEnabled  = "enabled"
+	TokenDisabled = "disabled"
+	TokenRevoked  = "revoked"
+)
+
 type APIToken struct {
 	ID         int64     `json:"id"`
 	Name       string    `json:"name"`
@@ -72,4 +79,16 @@ func (s *Store) ListAPITokens(ctx context.Context) ([]APIToken, error) {
 		out = append(out, *t)
 	}
 	return out, rows.Err()
+}
+
+// setTokenStatus changes status; a revoked token can never change again.
+func setTokenStatus(ctx context.Context, db *sql.DB, table string, id int64, status string) error {
+	var cur string
+	if err := db.QueryRowContext(ctx, `SELECT status FROM `+table+` WHERE id=?`, id).Scan(&cur); err != nil {
+		return mapErr(err)
+	}
+	if cur == TokenRevoked {
+		return ErrConflict
+	}
+	return affected(db.ExecContext(ctx, `UPDATE `+table+` SET status=? WHERE id=?`, status, id))
 }
