@@ -20,24 +20,28 @@ type ClientToken struct {
 	CreatedBy  string    `json:"created_by"`
 	CreatedAt  time.Time `json:"created_at"`
 	LastUsedAt time.Time `json:"last_used_at"`
+	Plain      string    `json:"-"`        // clear text; empty for tokens created before it was stored
+	Viewable   bool      `json:"viewable"` // Plain != ""
 }
 
-const ctCols = `id, name, token_hash, status, created_by, created_at, last_used_at`
+const ctCols = `id, name, token_hash, status, created_by, created_at, last_used_at, token_plain`
 
 func scanClientToken(r scanner) (*ClientToken, error) {
 	var t ClientToken
 	var created int64
 	var used sql.NullInt64
-	if err := r.Scan(&t.ID, &t.Name, &t.Hash, &t.Status, &t.CreatedBy, &created, &used); err != nil {
+	if err := r.Scan(&t.ID, &t.Name, &t.Hash, &t.Status, &t.CreatedBy, &created, &used, &t.Plain); err != nil {
 		return nil, mapErr(err)
 	}
 	t.CreatedAt, t.LastUsedAt = ut(created), tn(used)
+	t.Viewable = t.Plain != ""
 	return &t, nil
 }
 
-func (s *Store) CreateClientToken(ctx context.Context, name, hash, by string) (int64, error) {
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO client_tokens (name, token_hash, status, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?)`, name, hash, TokenEnabled, by, time.Now().Unix())
+func (s *Store) CreateClientToken(ctx context.Context, name, hash, plain, by string) (int64, error) {
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO client_tokens
+		(name, token_hash, token_plain, status, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`, name, hash, plain, TokenEnabled, by, time.Now().Unix())
 	if err != nil {
 		return 0, mapErr(err)
 	}

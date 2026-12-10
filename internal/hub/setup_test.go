@@ -42,7 +42,7 @@ func newEnv(t *testing.T, mod ...func(*Options)) *env {
 	srv := httptest.NewServer(h)
 	t.Cleanup(func() { h.Shutdown(); srv.Close() })
 	tok := token.New()
-	id, _ := st.CreateClientToken(context.Background(), "t", token.Hash(tok), "admin")
+	id, _ := st.CreateClientToken(context.Background(), "t", token.Hash(tok), tok, "admin")
 	return &env{t: t, hub: h, st: st, url: "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws", tok: tok, tokID: id}
 }
 

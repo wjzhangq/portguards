@@ -62,6 +62,10 @@ func (s *Server) routes() {
 	s.route("GET /api/web/self/servers/{id}/ports", user, s.selfPorts)
 	s.route("POST /api/web/self/applications", user, s.selfApply)
 	s.route("DELETE /api/web/self/applications/{id}", user, s.selfRevoke)
+	s.route("GET /api/web/self/addresses", user, s.selfAddresses)
+	s.route("POST /api/web/self/addresses", user, s.selfAddAddress)
+	s.route("PUT /api/web/self/addresses/{id}", user, s.selfUpdateAddress)
+	s.route("DELETE /api/web/self/addresses/{id}", user, s.selfDeleteAddress)
 
 	s.route("GET /api/web/users", admin, s.listUsers)
 	s.route("POST /api/web/users", admin, s.addUser)
@@ -83,6 +87,7 @@ func (s *Server) routes() {
 	s.route("GET /api/web/client-tokens", admin, s.listClientTokens)
 	s.route("POST /api/web/client-tokens", admin, s.createClientToken)
 	s.route("POST /api/web/client-tokens/{id}/status", admin, s.setClientTokenStatus)
+	s.route("GET /api/web/client-tokens/{id}/token", admin, s.viewClientToken)
 	s.route("GET /api/web/api-tokens", admin, s.listAPITokens)
 	s.route("POST /api/web/api-tokens", admin, s.createAPIToken)
 	s.route("POST /api/web/api-tokens/{id}/revoke", admin, s.revokeAPIToken)

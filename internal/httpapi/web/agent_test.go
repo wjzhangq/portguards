@@ -22,7 +22,7 @@ func (e *env) agent(ip, machine string, caps map[string]any) (*hubtest.Agent, st
 	t := e.t
 	t.Helper()
 	tok := token.New()
-	e.deps.Store.CreateClientToken(context.Background(), "t-"+ip, token.Hash(tok), "admin")
+	e.deps.Store.CreateClientToken(context.Background(), "t-"+ip, token.Hash(tok), tok, "admin")
 	url := "ws" + strings.TrimPrefix(e.srv.URL, "http") + "/ws"
 	a, _, err := hubtest.Dial(context.Background(), url, tok)
 	if err != nil {

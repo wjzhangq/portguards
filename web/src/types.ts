@@ -21,6 +21,26 @@ export interface SelfHome {
   accesses: Access[]
 }
 
+export interface Address {
+  id: number
+  target_type: 'ip' | 'mac'
+  target_value: string
+  label: string
+  created_at: string
+}
+
+/** Address with the accesses granted to it; id is 0 for unsaved addresses. */
+export interface AddressEntry extends Address {
+  accesses: Access[]
+}
+
+export interface AddressList {
+  ip: string
+  mac?: string
+  saved: AddressEntry[]
+  unsaved: AddressEntry[]
+}
+
 export interface SelfServer {
   client_id: string
   client_ip: string
@@ -206,6 +226,7 @@ export interface ClientToken {
   status: 'enabled' | 'disabled' | 'revoked'
   last_used_at: string | null
   client_count: number
+  viewable: boolean
 }
 
 export interface APIToken {

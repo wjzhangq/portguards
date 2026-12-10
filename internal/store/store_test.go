@@ -81,7 +81,7 @@ func TestUsers(t *testing.T) {
 
 func TestClientTokens(t *testing.T) {
 	s := openTest(t)
-	id, err := s.CreateClientToken(ctx, "prod", "hash1", "admin")
+	id, err := s.CreateClientToken(ctx, "prod", "hash1", "", "admin")
 	if err != nil {
 		t.Fatal(err)
 	}

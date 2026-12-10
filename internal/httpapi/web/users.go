@@ -87,6 +87,9 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 		return err
 	}
 	s.Auth.Sessions.DeleteUser(itcode)
+	if err := s.Store.DeleteAddressesByUser(r.Context(), itcode); err != nil {
+		return err
+	}
 	s.Audit.Log(r.Context(), audit.Entry{Actor: rc.User.Itcode, Action: "user_delete",
 		Detail: map[string]any{"itcode": itcode}, OK: true})
 	if s.OnUserDeleted != nil {

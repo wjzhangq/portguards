@@ -11,6 +11,31 @@ const creating = ref(false)
 const newToken = ref({ name: '' })
 const showTokenModal = ref(false)
 const newlyCreatedToken = ref<string>('')
+const tokenModalTitle = ref('Token 创建成功')
+const viewing = ref<number | null>(null)
+
+async function view(t: ClientToken) {
+  viewing.value = t.id
+  try {
+    const r = await api.get<{ token: string }>(`/client-tokens/${t.id}/token`)
+    newlyCreatedToken.value = r.token
+    tokenModalTitle.value = `Token「${t.name}」`
+    showTokenModal.value = true
+  } catch (e) {
+    ElMessage.error(errMsg(e))
+  } finally {
+    viewing.value = null
+  }
+}
+
+async function copyToken() {
+  try {
+    await navigator.clipboard.writeText(newlyCreatedToken.value)
+    ElMessage.success('已复制')
+  } catch {
+    ElMessage.error('复制失败，请手动选择复制')
+  }
+}
 
 async function load() {
   loading.value = true
@@ -34,6 +59,7 @@ async function create() {
       name: newToken.value.name,
     })
     newlyCreatedToken.value = result.token
+    tokenModalTitle.value = 'Token 创建成功'
     showTokenModal.value = true
     newToken.value = { name: '' }
     load()
@@ -116,7 +142,14 @@ onMounted(load)
           <template #default="{ row }">{{ fmtTime(row.last_used_at) }}</template>
         </el-table-column>
         <el-table-column label="操作" width="250" fixed="right">
-          <template #default="{ row }">
+          <template #default="{ row }: { row: ClientToken }">
+            <el-tooltip :disabled="row.viewable" content="旧 Token 无法查看，如需请新建" placement="top">
+              <span>
+                <el-button link type="primary" :disabled="!row.viewable" :loading="viewing === row.id" @click="view(row)">
+                  查看
+                </el-button>
+              </span>
+            </el-tooltip>
             <el-button
               v-if="row.status === 'enabled'"
               link
@@ -148,18 +181,18 @@ onMounted(load)
 
     <el-dialog
       v-model="showTokenModal"
-      title="Token 创建成功"
-      width="500"
+      :title="tokenModalTitle"
+      width="min(500px, calc(100vw - 32px))"
       :close-on-click-modal="false"
-      :close-on-press-escape="false"
     >
-      <div style="background: var(--el-fill-color-lighter); padding: 16px; border-radius: 4px; font-family: monospace">
+      <div style="background: var(--el-fill-color-lighter); padding: 16px; border-radius: 4px; font-family: monospace; word-break: break-all">
         {{ newlyCreatedToken }}
       </div>
       <p style="color: var(--el-text-color-secondary); margin-top: 12px">
-        请妥善保存此 Token，关闭对话框后将无法再次查看。
+        请妥善保存此 Token。管理员可在列表中再次查看，每次查看都会记录审计日志。
       </p>
       <template #footer>
+        <el-button @click="copyToken">复制</el-button>
         <el-button type="primary" @click="showTokenModal = false">确定</el-button>
       </template>
     </el-dialog>

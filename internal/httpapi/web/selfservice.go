@@ -20,6 +20,8 @@ func selfErr(err error) error {
 		selfservice.CodeCovered:    http.StatusConflict,
 		selfservice.CodeNotAllowed: http.StatusBadRequest,
 		selfservice.CodeRejected:   http.StatusConflict,
+		selfservice.CodeConflict:   http.StatusConflict,
+		selfservice.CodeInvalid:    http.StatusBadRequest,
 	}[se.Code]
 	if status == 0 {
 		status = http.StatusBadRequest
@@ -60,9 +62,10 @@ func (s *Server) selfPorts(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 
 func (s *Server) selfApply(w http.ResponseWriter, r *http.Request, rc *reqCtx) error {
 	var in struct {
-		ClientID string `json:"client_id"`
-		Port     int    `json:"port"`
-		UseMAC   bool   `json:"use_mac"`
+		ClientID  string `json:"client_id"`
+		Port      int    `json:"port"`
+		UseMAC    bool   `json:"use_mac"`
+		AddressID int64  `json:"address_id"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
@@ -71,7 +74,7 @@ func (s *Server) selfApply(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 		return badRequest("请选择服务器和端口")
 	}
 	app, err := s.Self.Apply(r.Context(), selfservice.ApplyRequest{Itcode: rc.User.Itcode, IP: rc.IP,
-		ClientID: in.ClientID, Port: in.Port, UseMAC: in.UseMAC})
+		ClientID: in.ClientID, Port: in.Port, UseMAC: in.UseMAC, AddressID: in.AddressID})
 	if err != nil {
 		return selfErr(err)
 	}

@@ -120,7 +120,8 @@ Content-Type: application/json
 
 ### 4.4 客户端 Token 管理
 
-- 创建：填写名称，生成 `sk_` 开头的随机 Token，**只在创建时显示一次**，服务端只保存哈希。
+- 创建：填写名称，生成 `sk_` 开头的随机 Token。服务端保存哈希（用于认证）和明文（用于再次查看）。
+- 再次查看：所有管理员可在列表中点「查看」取回明文（`GET /api/web/client-tokens/{id}/token`），每次查看记入审计 `client_token_view`。列表接口不返回明文，只返回 `viewable`。本功能上线前创建的 Token 只有哈希，无法查看，需新建。
 - 列表：名称、创建人、创建时间、状态、最近使用时间、使用它的客户端数量。
 - 禁用 / 启用：禁用后新连接返回 HTTP 403，在线连接以 `4004` 关闭。
 - 吊销：永久失效，处理同禁用，不可恢复。
@@ -148,7 +149,8 @@ Content-Type: application/json
 - 管理员和 API 的每次修改（操作人、指令、修订号、结果）；
 - 客户端上报的每条 `op`，包括被拒绝的（`protocol.md` 6.5 节要求）；
 - 自助申请、撤销、续期、到期删除；
-- 登录、角色变更、Token 创建 / 禁用 / 吊销。
+- 地址簿增删改（`address_add` / `address_update` / `address_delete`）；
+- 登录、角色变更、Token 创建 / 查看 / 禁用 / 吊销。
 
 ## 5. 普通用户功能（自助申请）
 
@@ -160,12 +162,13 @@ Content-Type: application/json
 2. **我的 MAC**：用请求 IP 反查到的 MAC，查不到时不显示该项。反查方式见 5.4 节。
 3. **已开通的访问**：列表每行一个 `服务器 IP:端口`（服务器 IP 即客户端 IP，附备注名 / 主机名），显示加入的是 IP 还是 MAC、申请时间、最近访问时间、到期时间、状态（已生效 / 失败及原因）。每条可撤销。
 4. **申请访问** 按钮。
+5. **我的地址**：地址簿，见 5.5 节。
 
 ### 5.2 申请流程
 
 1. 选择服务器：列出管理员打开了「允许自助申请」且**当前在线**的客户端，显示客户端 IP、备注名 / 主机名。离线客户端不出现在列表中。
 2. 选择端口：列出该客户端当前为 deny 模式的端口（受保护端口不会是 deny，自然不在列表中）。
-3. 二选一：把**我的 IP** 或**我的 MAC** 加入白名单。查到 MAC 时默认选中 MAC，并提示「IP 可能变化，建议用 MAC」；查不到 MAC 时只能选 IP。端口开启了 mac_only 时只能选 MAC。
+3. 选择放行地址：**我的 IP**、**我的 MAC**，或地址簿中的任一地址（请求带 `address_id`）。查到 MAC 时默认选中 MAC，并提示「IP 可能变化，建议用 MAC」；查不到 MAC 时不能选「我的 MAC」。端口开启了 mac_only 时 IP 类地址不可选。选择我的 IP / MAC 时可勾选「保存为常用地址」。
 4. 点击申请，服务端立即下发 `list_add`，不需要审批。
 
 下发的规则：
@@ -197,6 +200,14 @@ Content-Type: application/json
 - 用户登录和打开申请页时，按请求 IP 查映射，取最近出现的一条。`mac` 为 `null`（跨网关）的记录忽略。
 - 映射超过 7 天未出现即清除，避免 IP 换人后给出旧 MAC。
 - 局限：只有存在 monitor 端口且用户访问过该端口时才能查到。
+
+### 5.5 地址簿
+
+- 每个用户维护自己的 IP / MAC 列表，可加备注（不超过 64 个字符）。IP 只允许单个 IPv4，不允许网段；同一用户同一地址只能保存一次。
+- 申请时可以选地址簿中的任意地址，不要求是本次请求的 IP / MAC，审计记录申请人和 `address_id`。
+- 列表每个地址显示能访问的 `服务器名 :端口`（来自该用户的申请记录）。申请过但没保存的地址显示为「未保存」，可一键保存。
+- 删除地址不撤销已有申请；删除用户时一并删除其地址簿。
+- 接口：`GET/POST /api/web/self/addresses`、`PUT/DELETE /api/web/self/addresses/{id}`。
 
 ## 6. WebSocket 服务端
 
@@ -322,7 +333,8 @@ stats:
 | 表 | 主要字段 |
 | -- | -------- |
 | `users` | `itcode`（主键）、`is_admin`、`created_at`、`last_login_at`、`last_login_ip` |
-| `client_tokens` | `id`、`name`、`token_hash`、`status`（enabled / disabled / revoked）、`created_by`、`created_at`、`last_used_at` |
+| `client_tokens` | `id`、`name`、`token_hash`、`token_plain`（明文，旧 Token 为空）、`status`（enabled / disabled / revoked）、`created_by`、`created_at`、`last_used_at` |
+| `address_book` | `id`、`itcode`、`target_type`（ip / mac）、`target_value`、`label`、`created_at`；`(itcode, target_type, target_value)` 唯一 |
 | `api_tokens` | `id`、`name`、`token_hash`、`itcode`（绑定用户）、`status`、`expires_at`、`created_at`、`last_used_at` |
 | `clients` | 见下 |
 | `applications` | `id`、`itcode`、`client_id`、`port`、`target_type`（ip / mac）、`target_value`、`created_at`、`last_hit_at`、`expires_at` |
@@ -390,7 +402,7 @@ location / {
 
 ## 13. 安全要求
 
-- 客户端 Token、API Token 只保存哈希（SHA-256）；会话和验证码只在内存中；日志中不输出任何 Token、会话 ID 或验证码。
+- API Token 只保存哈希（SHA-256）。客户端 Token 认证用哈希，同时保存明文供管理员再次查看：拿到数据库文件即可冒充客户端，数据库文件权限须保持 0600，每次查看都记入审计。会话和验证码只在内存中；日志中不输出任何 Token、会话 ID 或验证码。
 - 网页接口校验 CSRF；所有输入在服务端校验（端口范围、IP / CIDR / MAC 格式、`comment` 不超过 256 字节、单端口名单不超过 10000 条）。
 - 普通用户只能看到和操作自己的申请，不能查看其他客户端信息、名单或采样数据。
 - 只有来自 `trusted_proxies` 的请求才采信 `X-Forwarded-For`，防止伪造来源 IP 绕过自助申请。

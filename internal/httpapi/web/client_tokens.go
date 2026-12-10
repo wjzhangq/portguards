@@ -40,7 +40,8 @@ func (s *Server) listClientTokens(w http.ResponseWriter, r *http.Request, rc *re
 	out := make([]map[string]any, 0, len(toks))
 	for _, t := range toks {
 		out = append(out, map[string]any{"id": t.ID, "name": t.Name, "created_by": t.CreatedBy, "created_at": t.CreatedAt,
-			"status": t.Status, "last_used_at": nullTime(t.LastUsedAt), "client_count": counts[t.ID]})
+			"status": t.Status, "last_used_at": nullTime(t.LastUsedAt), "client_count": counts[t.ID],
+			"viewable": t.Viewable})
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
@@ -58,13 +59,35 @@ func (s *Server) createClientToken(w http.ResponseWriter, r *http.Request, rc *r
 		return err
 	}
 	plain := token.New()
-	id, err := s.Store.CreateClientToken(r.Context(), name, token.Hash(plain), rc.User.Itcode)
+	id, err := s.Store.CreateClientToken(r.Context(), name, token.Hash(plain), plain, rc.User.Itcode)
 	if err != nil {
 		return err
 	}
 	s.Audit.Log(r.Context(), audit.Entry{Actor: rc.User.Itcode, Action: "client_token_create",
 		Detail: map[string]any{"id": id, "name": name}, OK: true})
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": name, "token": plain})
+	return nil
+}
+
+// viewClientToken returns the stored plaintext of a token. Every view is audited.
+func (s *Server) viewClientToken(w http.ResponseWriter, r *http.Request, rc *reqCtx) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	t, err := s.Store.ClientTokenByID(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		return errf(http.StatusNotFound, "not_found", "Token 不存在")
+	}
+	if err != nil {
+		return err
+	}
+	if t.Plain == "" {
+		return errf(http.StatusNotFound, "not_viewable", "该 Token 创建于旧版本，无法查看，请新建")
+	}
+	s.Audit.Log(r.Context(), audit.Entry{Actor: rc.User.Itcode, Action: "client_token_view",
+		Detail: map[string]any{"id": id, "name": t.Name}, OK: true})
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": t.Name, "token": t.Plain})
 	return nil
 }
 

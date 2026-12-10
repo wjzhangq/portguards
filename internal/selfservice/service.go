@@ -29,6 +29,8 @@ const (
 	CodeCovered    = "already_covered"
 	CodeNotAllowed = "not_allowed"
 	CodeRejected   = "rejected" // the client refused the rule
+	CodeConflict   = "conflict"
+	CodeInvalid    = "invalid_argument"
 )
 
 func fail(code, format string, a ...any) error {
@@ -171,13 +173,15 @@ func (s *Service) denyPorts(c *store.Client) ([]DenyPort, error) {
 	return out, nil
 }
 
-// ApplyRequest is a user's request; UseMAC selects the MAC instead of the IP.
+// ApplyRequest is a user's request. AddressID picks an address-book entry;
+// otherwise UseMAC selects the requester's MAC instead of the request IP.
 type ApplyRequest struct {
-	Itcode   string
-	IP       string
-	ClientID string
-	Port     int
-	UseMAC   bool
+	Itcode    string
+	IP        string
+	ClientID  string
+	Port      int
+	UseMAC    bool
+	AddressID int64
 }
 
 // Apply adds the user's IP or MAC to the whitelist of a deny port.
@@ -199,22 +203,9 @@ func (s *Service) Apply(ctx context.Context, in ApplyRequest) (*store.Applicatio
 	if idx < 0 {
 		return nil, fail(CodeNotAllowed, "端口 %d 当前不是 deny 模式，无需申请", in.Port)
 	}
-	var target policy.Target
-	if in.UseMAC || ports[idx].MacOnly {
-		mac := s.MAC(in.IP)
-		if mac == "" {
-			if ports[idx].MacOnly {
-				return nil, fail(CodeNotAllowed, "该端口只允许按 MAC 放行，但未查到你的 MAC")
-			}
-			return nil, fail(CodeNotAllowed, "未查到你的 MAC，请改用 IP")
-		}
-		target.MAC = mac
-	} else {
-		target.IP = in.IP
-	}
-	target, err = target.Normalize()
+	target, err := s.resolveTarget(ctx, in, ports[idx].MacOnly)
 	if err != nil {
-		return nil, fail(CodeNotAllowed, "无法使用你的地址 %s（仅支持 IPv4）", in.IP)
+		return nil, err
 	}
 	if err := coverage(c, in.Port, target); err != nil {
 		return nil, err
@@ -233,8 +224,42 @@ func (s *Service) Apply(ctx context.Context, in ApplyRequest) (*store.Applicatio
 		return nil, err
 	}
 	s.al.Log(ctx, audit.Entry{Actor: in.Itcode, ClientID: c.ID, Action: "self_service_apply", OK: true,
-		Detail: map[string]any{"port": in.Port, "target": target, "application_id": app.ID}})
+		Detail: map[string]any{"port": in.Port, "target": target, "application_id": app.ID,
+			"address_id": in.AddressID}})
 	return app, nil
+}
+
+// resolveTarget picks the address to whitelist: an address-book entry, the
+// requester's MAC, or the request IP.
+func (s *Service) resolveTarget(ctx context.Context, in ApplyRequest, macOnly bool) (policy.Target, error) {
+	var target policy.Target
+	switch {
+	case in.AddressID != 0:
+		a, err := s.st.AddressByID(ctx, in.Itcode, in.AddressID)
+		if err != nil {
+			return target, addrErr(err)
+		}
+		if a.TargetType != "mac" && macOnly {
+			return target, fail(CodeNotAllowed, "该端口只允许按 MAC 放行，请选择 MAC 地址")
+		}
+		target = appTarget(&store.Application{TargetType: a.TargetType, TargetValue: a.TargetValue})
+	case in.UseMAC || macOnly:
+		mac := s.MAC(in.IP)
+		if mac == "" {
+			if macOnly {
+				return target, fail(CodeNotAllowed, "该端口只允许按 MAC 放行，但未查到你的 MAC")
+			}
+			return target, fail(CodeNotAllowed, "未查到你的 MAC，请改用 IP")
+		}
+		target.MAC = mac
+	default:
+		target.IP = in.IP
+	}
+	out, err := target.Normalize()
+	if err != nil {
+		return target, fail(CodeNotAllowed, "无法使用地址 %s（仅支持 IPv4）", target.String())
+	}
+	return out, nil
 }
 
 // coverage rejects a target the whitelist already admits; the client would

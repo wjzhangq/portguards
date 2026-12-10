@@ -29,7 +29,7 @@ func TestAPITokens(t *testing.T) {
 
 func TestClients(t *testing.T) {
 	s := openTest(t)
-	tokID, _ := s.CreateClientToken(ctx, "t", "h", "admin")
+	tokID, _ := s.CreateClientToken(ctx, "t", "h", "", "admin")
 	c := &Client{
 		ClientIP: "10.0.0.5", MachineID: "m1", Hostname: "web-01", TokenID: tokID,
 		Policy: []byte(`{"default_mode":"allow"}`), Revision: 42, HasPolicy: true,

@@ -3,15 +3,30 @@ import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errMsg } from '@/api'
 import { fmtTime } from '@/format'
-import type { Access, SelfHome } from '@/types'
+import type { Access, AddressList, SelfHome } from '@/types'
 import ApplyDialog from '@/components/ApplyDialog.vue'
+import AddressBook from '@/components/AddressBook.vue'
 
 const home = ref<SelfHome | null>(null)
 const loading = ref(false)
 const applyOpen = ref(false)
+const addresses = ref<AddressList | null>(null)
+const loadingAddresses = ref(false)
+
+async function loadAddresses() {
+  loadingAddresses.value = true
+  try {
+    addresses.value = await api.get<AddressList>('/self/addresses')
+  } catch (e) {
+    ElMessage.error(errMsg(e))
+  } finally {
+    loadingAddresses.value = false
+  }
+}
 
 async function load() {
   loading.value = true
+  loadAddresses()
   try {
     home.value = await api.get<SelfHome>('/self/home')
   } catch (e) {
@@ -108,6 +123,13 @@ onMounted(load)
       </el-table>
     </el-card>
 
-    <ApplyDialog v-model="applyOpen" @applied="load" />
+    <el-card shadow="never" style="margin-top: 16px">
+      <div class="pg-toolbar">
+        <h2>我的地址</h2>
+      </div>
+      <AddressBook :list="addresses" :loading="loadingAddresses" @changed="loadAddresses" />
+    </el-card>
+
+    <ApplyDialog v-model="applyOpen" :addresses="addresses?.saved ?? []" @applied="load" />
   </div>
 </template>
