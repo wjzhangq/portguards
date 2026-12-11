@@ -20,6 +20,9 @@ type Options struct {
 	PingInterval  time.Duration
 	ReplyTimeout  time.Duration // cmd/sync reply wait; also op catch-up deadline
 	RealIP        func(*http.Request) string
+	// IsHTTPS reports whether the client-facing request was HTTPS.
+	// Nil means r.TLS != nil. Set this when a trusted proxy terminates TLS.
+	IsHTTPS func(*http.Request) bool
 	// Inbound flow control; zero values select the defaults below.
 	MsgRate       float64 // sustained messages per second per connection
 	MsgBurst      int     // token bucket size
@@ -132,7 +135,12 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.opts.RealIP != nil {
 		remote = h.opts.RealIP(r)
 	}
-	c := newConn(h, remote)
+	host := r.Host
+	https := r.TLS != nil
+	if h.opts.IsHTTPS != nil {
+		https = h.opts.IsHTTPS(r)
+	}
+	c := newConn(h, remote, host, https)
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		OnPingReceived: func(_ ctxT, _ []byte) bool { c.touch(); return true },
 		OnPongReceived: func(_ ctxT, _ []byte) { c.touch() },
@@ -164,6 +172,19 @@ func (h *Hub) anyConn(clientID string) *Conn {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.byID[clientID]
+}
+
+// ClientArch returns the arch from the live hello, or the last hello stored
+// for an offline client. An empty string means the client never reported one.
+func (h *Hub) ClientArch(clientID string) string {
+	if c := h.conn(clientID); c != nil && c.hello.Arch != "" {
+		return c.hello.Arch
+	}
+	row, err := h.st.ClientByID(context.Background(), clientID)
+	if err != nil {
+		return ""
+	}
+	return row.Arch
 }
 
 // Shutdown closes every connection and waits (up to 5s) for the sessions to

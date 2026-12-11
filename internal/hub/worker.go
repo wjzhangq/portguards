@@ -48,6 +48,9 @@ func (c *Conn) dispatch(ph *phase, env Envelope) {
 			c.ports = env.Data
 			c.stateMu.Unlock()
 		}
+		if env.Type == "event" {
+			c.h.handleUpgradeEvent(c, env)
+		}
 		if c.h.OnReport != nil {
 			c.h.OnReport(c, env)
 		}

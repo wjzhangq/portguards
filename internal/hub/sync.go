@@ -54,6 +54,8 @@ func (h *Hub) syncLocked(c *Conn) {
 	case res.OK:
 		c.ready.Store(true)
 		f["sync_error"], f["applied_revision"] = "", res.Revision
+		// Check if there's a queued upgrade for this client and dispatch it.
+		go c.h.maybeDispatchUpgrade(c)
 	default:
 		c.ready.Store(false)
 		f["sync_error"], f["applied_revision"] = errText(res.Error), res.Revision

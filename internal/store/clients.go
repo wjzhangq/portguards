@@ -26,6 +26,7 @@ type Client struct {
 	MachineID       string          `json:"machine_id"`
 	Hostname        string          `json:"hostname"`
 	AgentVersion    string          `json:"agent_version"`
+	Arch            string          `json:"arch"`
 	Kernel          string          `json:"kernel"`
 	Interfaces      json.RawMessage `json:"interfaces"`
 	Capabilities    json.RawMessage `json:"capabilities"`
@@ -47,7 +48,7 @@ type Client struct {
 	LastSeenAt      time.Time       `json:"last_seen_at"`
 }
 
-const clientCols = `id, mac, approval, approved_by, approved_at, client_ip, machine_id, hostname, agent_version,
+const clientCols = `id, mac, approval, approved_by, approved_at, client_ip, machine_id, hostname, agent_version, arch,
 	kernel, interfaces, capabilities, protected_ports, remote_addr, remark, self_service, policy, has_policy,
 	revision, applied_revision, acked_seq, ssh_acked_seq, ssh_dropped, sync_error, alert, offline_reason,
 	created_at, last_seen_at`
@@ -58,7 +59,7 @@ func scanClient(r scanner) (*Client, error) {
 	var created int64
 	var approved, seen sql.NullInt64
 	if err := r.Scan(&c.ID, &c.MAC, &c.Approval, &c.ApprovedBy, &approved, &c.ClientIP, &c.MachineID, &c.Hostname,
-		&c.AgentVersion, &c.Kernel, &ifs, &caps, &pp, &c.RemoteAddr, &c.Remark, &c.SelfService, &pol, &c.HasPolicy,
+		&c.AgentVersion, &c.Arch, &c.Kernel, &ifs, &caps, &pp, &c.RemoteAddr, &c.Remark, &c.SelfService, &pol, &c.HasPolicy,
 		&c.Revision, &c.AppliedRevision, &c.AckedSeq, &c.SSHAckedSeq, &c.SSHDropped, &c.SyncError, &c.Alert,
 		&c.OfflineReason, &created, &seen); err != nil {
 		return nil, mapErr(err)
@@ -100,14 +101,14 @@ func (s *Store) CreateClient(ctx context.Context, c *Client) error {
 		c.Approval = ApprovalPending
 	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO clients (`+clientCols+`)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, c.args()...)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, c.args()...)
 	return mapErr(err)
 }
 
 // args lists the column values in clientCols order.
 func (c *Client) args() []any {
 	return []any{c.ID, c.MAC, c.Approval, c.ApprovedBy, nt(c.ApprovedAt), c.ClientIP, c.MachineID, c.Hostname,
-		c.AgentVersion, c.Kernel, orJSON(c.Interfaces, "[]"), orJSON(c.Capabilities, "{}"),
+		c.AgentVersion, c.Arch, c.Kernel, orJSON(c.Interfaces, "[]"), orJSON(c.Capabilities, "{}"),
 		orJSON(c.ProtectedPorts, "[]"), c.RemoteAddr, c.Remark, b2i(c.SelfService), orJSON(c.Policy, "{}"),
 		b2i(c.HasPolicy), c.Revision, c.AppliedRevision, c.AckedSeq, c.SSHAckedSeq, c.SSHDropped, c.SyncError,
 		c.Alert, c.OfflineReason, c.CreatedAt.Unix(), nt(c.LastSeenAt)}

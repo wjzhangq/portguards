@@ -30,6 +30,20 @@ type handlerFunc func(w http.ResponseWriter, r *http.Request, rc *reqCtx) error
 
 func safeMethod(m string) bool { return m == http.MethodGet || m == http.MethodHead }
 
+func allowedBody(r *http.Request) bool {
+	if r.ContentLength == 0 {
+		return true
+	}
+	if isJSON(r) {
+		return true
+	}
+	// Allow multipart/form-data for POST /api/web/packages
+	if r.Method == http.MethodPost && r.URL.Path == "/api/web/packages" {
+		return true
+	}
+	return false
+}
+
 func (s *Server) wrap(level access, h handlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := s.serve(w, r, level, h); err != nil {
@@ -45,7 +59,7 @@ func (s *Server) wrap(level access, h handlerFunc) http.Handler {
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, level access, h handlerFunc) error {
 	rc := &reqCtx{IP: s.RealIP.ClientIP(r)}
-	if !safeMethod(r.Method) && r.ContentLength != 0 && !isJSON(r) {
+	if !safeMethod(r.Method) && r.ContentLength != 0 && !allowedBody(r) {
 		return errf(http.StatusUnsupportedMediaType, "invalid_argument", "请求必须是 JSON")
 	}
 	if level == public {

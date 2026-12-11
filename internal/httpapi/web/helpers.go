@@ -78,6 +78,14 @@ func pathInt(r *http.Request, key string) (int, error) {
 	return n, nil
 }
 
+func pathInt64(r *http.Request, key string) (int64, error) {
+	n, err := strconv.ParseInt(r.PathValue(key), 10, 64)
+	if err != nil {
+		return 0, badRequest("路径参数 " + key + " 不合法")
+	}
+	return n, nil
+}
+
 func itoa(n int) string { return strconv.Itoa(n) }
 
 // nullTime renders a zero time as JSON null.

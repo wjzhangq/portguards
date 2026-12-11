@@ -30,6 +30,10 @@ type Conn struct {
 	helloID  string
 	clientID string
 
+	// connection metadata for upgrade download URL construction
+	host string
+	tls  bool
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	last   atomic.Int64 // unix nanos of the last received frame
@@ -58,9 +62,10 @@ type Conn struct {
 	syncReq chan struct{}
 }
 
-func newConn(h *Hub, remote string) *Conn {
+func newConn(h *Hub, remote string, host string, tls bool) *Conn {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Conn{h: h, remote: remote, ctx: ctx, cancel: cancel,
+		host: host, tls: tls,
 		work: make(chan Envelope, 64), pending: map[string]chan Envelope{},
 		syncReq: make(chan struct{}, 1), decision: make(chan string, 1)}
 	c.touch()
@@ -122,37 +127,52 @@ func (c *Conn) send(typ, replyTo string, data any) (string, error) {
 
 // request sends a message and waits for the envelope that replies to it.
 func (c *Conn) request(typ string, data any) (Envelope, error) {
-	raw, err := json.Marshal(data)
+	wait, err := c.startRequest(typ, data)
 	if err != nil {
 		return Envelope{}, err
+	}
+	return wait()
+}
+
+// startRequest registers a reply waiter and writes the message. The returned
+// wait function blocks until the reply arrives, ReplyTimeout passes or the
+// connection closes; it must be called exactly once to release the waiter.
+func (c *Conn) startRequest(typ string, data any) (func() (Envelope, error), error) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
 	}
 	env := Envelope{Type: typ, ID: newID(), TS: stamp(c.h.now()), Data: raw}
 	ch := make(chan Envelope, 1)
 	c.pendMu.Lock()
 	c.pending[env.ID] = ch
 	c.pendMu.Unlock()
-	defer func() {
+	release := func() {
 		c.pendMu.Lock()
 		delete(c.pending, env.ID)
 		c.pendMu.Unlock()
-	}()
+	}
 	b, _ := json.Marshal(env)
 	wctx, cancel := context.WithTimeout(c.ctx, 10*time.Second)
 	err = c.ws.Write(wctx, websocket.MessageText, b)
 	cancel()
 	if err != nil {
-		return Envelope{}, ErrOffline
+		release()
+		return nil, ErrOffline
 	}
-	t := time.NewTimer(c.h.opts.ReplyTimeout)
-	defer t.Stop()
-	select {
-	case reply := <-ch:
-		return reply, nil
-	case <-t.C:
-		return Envelope{}, ErrTimeout
-	case <-c.ctx.Done():
-		return Envelope{}, ErrOffline
-	}
+	return func() (Envelope, error) {
+		defer release()
+		t := time.NewTimer(c.h.opts.ReplyTimeout)
+		defer t.Stop()
+		select {
+		case reply := <-ch:
+			return reply, nil
+		case <-t.C:
+			return Envelope{}, ErrTimeout
+		case <-c.ctx.Done():
+			return Envelope{}, ErrOffline
+		}
+	}, nil
 }
 
 // readLoop dispatches replies to waiters and everything else to the worker.

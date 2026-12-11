@@ -13,7 +13,7 @@ type Fields map[string]any
 
 var clientUpdatable = map[string]bool{
 	"mac": true, "approval": true, "approved_by": true, "approved_at": true, "client_ip": true,
-	"machine_id": true, "hostname": true, "agent_version": true, "kernel": true, "interfaces": true,
+	"machine_id": true, "hostname": true, "agent_version": true, "arch": true, "kernel": true, "interfaces": true,
 	"capabilities": true, "protected_ports": true, "remote_addr": true, "remark": true,
 	"self_service": true, "policy": true, "revision": true, "applied_revision": true, "acked_seq": true,
 	"sync_error": true, "alert": true, "last_seen_at": true, "has_policy": true, "offline_reason": true,

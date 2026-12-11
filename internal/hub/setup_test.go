@@ -55,8 +55,9 @@ func hello(ip, machine string, rev, lastSeq int64) map[string]any {
 	return map[string]any{"protocol": 1, "agent_version": "0.3.0", "hostname": "web-01", "client_ip": ip,
 		"mac":        hubtest.MAC(ip),
 		"machine_id": machine, "boot_id": "b1", "kernel": "6.12", "revision": rev, "last_seq": lastSeq,
-		"capabilities": map[string]any{"sampling": true, "rule_hits": true}, "protected_ports": []int{22},
-		"interfaces": []any{map[string]any{"name": "eth0", "mac": hubtest.MAC(ip), "ipv4": []string{ip + "/24"}}}}
+		"arch": "amd64", "capabilities": map[string]any{"sampling": true, "rule_hits": true, "upgrade": true},
+		"protected_ports": []int{22},
+		"interfaces":      []any{map[string]any{"name": "eth0", "mac": hubtest.MAC(ip), "ipv4": []string{ip + "/24"}}}}
 }
 
 // mustMsg adapts a (Msg, error) result for inline use in tests.

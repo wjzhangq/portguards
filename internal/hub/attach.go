@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/wjzhangq/portguards/internal/audit"
@@ -158,6 +159,9 @@ func (h *Hub) attach(c *Conn) (*phase, error) {
 	if err := h.st.UpdateClient(ctx, row); err != nil {
 		return nil, err
 	}
+	if _, err := h.reconcileUpgrade(ctx, c, hl.LastUpgrade); err != nil {
+		slog.Error("reconcile upgrade from hello failed", "client_id", c.clientID, "err", err)
+	}
 	c.admitted.Store(true)
 	_, err = c.send("welcome", c.helloID, Welcome{Protocol: ProtocolVersion, ClientID: row.ID, AckedSeq: row.AckedSeq,
 		SSHAckedSeq: row.SSHAckedSeq, StatsIntervalSecs: h.opts.StatsInterval, SnapshotRequired: ph.snapshot})
@@ -167,7 +171,8 @@ func (h *Hub) attach(c *Conn) (*phase, error) {
 func fillFromHello(row *store.Client, c *Conn, now time.Time) {
 	hl := c.hello
 	row.MAC, row.ClientIP = hl.MAC, hl.ClientIP
-	row.MachineID, row.Hostname, row.AgentVersion, row.Kernel = hl.MachineID, hl.Hostname, hl.AgentVersion, hl.Kernel
+	row.MachineID, row.Hostname = hl.MachineID, hl.Hostname
+	row.AgentVersion, row.Arch, row.Kernel = hl.AgentVersion, hl.Arch, hl.Kernel
 	row.Interfaces = orRaw(hl.Interfaces, "[]")
 	row.Capabilities = orRaw(hl.Capabilities, "{}")
 	pp, _ := json.Marshal(nonNil(hl.ProtectedPorts))

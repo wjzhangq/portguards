@@ -44,13 +44,15 @@ func newEnvWithMail(t *testing.T, mailURL string) *env {
 		e.mu.Unlock()
 	}))
 	t.Cleanup(mail.Close)
+	dbPath := filepath.Join(t.TempDir(), "w.db")
 	cfg := config.Default()
+	cfg.Database = dbPath
 	cfg.Auth.EmailDomain, cfg.Auth.SendCodeURL = "example.com", mail.URL
 	if mailURL != "" {
 		cfg.Auth.SendCodeURL = mailURL
 	}
 	cfg.Auth.CodeResendInterval = 0
-	st, err := store.Open(filepath.Join(t.TempDir(), "w.db"))
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,6 +73,7 @@ func newEnvWithMail(t *testing.T, mailURL string) *env {
 	ws := New(e.deps)
 	mux.Handle("/api/web/", ws.Handler())
 	mux.Handle("/api/v1/", ws.APIHandler())
+	mux.Handle("/download/", ws.Handler())
 	e.srv = httptest.NewServer(mux)
 	t.Cleanup(e.srv.Close)
 	return e

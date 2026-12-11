@@ -54,6 +54,7 @@ func run(cfg *config.Config) error {
 
 	hubOpts := hub.DefaultOptions(cfg.Stats.ReportIntervalSecs)
 	hubOpts.RealIP = rip.ClientIP
+	hubOpts.IsHTTPS = rip.IsHTTPS
 	h := hub.New(st, al, hubOpts)
 	defer h.Shutdown()
 	self := selfservice.New(cfg.SelfService, st, h, al)
@@ -70,7 +71,9 @@ func run(cfg *config.Config) error {
 		Self: self, OnUserDeleted: self.RevokeUser})
 	mux.Handle("/api/web/", ws.Handler())
 	mux.Handle("/api/v1/", ws.APIHandler())
+	mux.Handle("/download/", ws.Handler())
 	mux.Handle("/", webui.Handler())
+	go h.RunUpgradeSweeper(ctx)
 
 	srv := &http.Server{Addr: cfg.Listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
