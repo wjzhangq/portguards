@@ -5,6 +5,8 @@ import { api, errMsg } from '@/api'
 import { fmtBytes } from '@/format'
 import type { ClientView, UpgradePackage, UpgradeTask } from '@/types'
 import { archLabel, upgradeBlockReason } from './upgrade'
+import { clientLabel } from './clientLabel'
+import ClientName from './ClientName.vue'
 
 const open = defineModel<boolean>({ required: true })
 const props = defineProps<{ client: ClientView | null }>()
@@ -64,7 +66,7 @@ function submit() {
   const pkg = packages.value.find((p) => p.id === packageId.value)
   if (!c || !pkg) return
   submitting.value = true
-  const name = c.hostname || c.client_ip
+  const name = clientLabel(c)
   ElMessageBox.confirm(confirmText(name, pkg.version, pkg.arch), '升级客户端', {
     type: 'warning',
     confirmButtonText: '升级',
@@ -96,7 +98,8 @@ function label(p: UpgradePackage): string {
   <el-dialog v-model="open" title="升级客户端" width="480">
     <div v-loading="loading">
       <p v-if="client" class="pg-muted">
-        {{ client.hostname || client.client_ip }} · 当前 {{ client.agent_version || '-' }} · {{ client.arch ? archLabel(client.arch) : '未报告架构' }}
+        <ClientName :hostname="client.hostname || client.client_ip" :remark="client.remark" />
+        · 当前 {{ client.agent_version || '-' }} · {{ client.arch ? archLabel(client.arch) : '未报告架构' }}
       </p>
       <p v-if="blocked" class="pg-muted">{{ blocked }}</p>
       <template v-else>

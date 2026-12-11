@@ -8,6 +8,9 @@ import type { Approval, ClientView } from '@/types'
 import { approvalText, syncText, syncType } from './labels'
 import { changeApproval, type ApprovalAction } from './approval'
 import { clientSupportsUpgrade, upgradeBlockReason } from './upgrade'
+import { nicSearchText } from './nics'
+import ClientName from './ClientName.vue'
+import NicList from './NicList.vue'
 import UpgradeDialog from './UpgradeDialog.vue'
 
 const router = useRouter()
@@ -32,8 +35,8 @@ const filtered = computed(() => {
     (c) =>
       c.approval === tab.value &&
       (!k ||
-        [c.client_id, c.mac, c.client_ip, c.hostname, c.remark, c.machine_id].some((v) =>
-          (v ?? '').toLowerCase().includes(k),
+        [c.client_id, c.mac, c.client_ip, c.hostname, c.remark, c.machine_id, nicSearchText(c.interfaces)].some(
+          (v) => (v ?? '').toLowerCase().includes(k),
         )),
   )
 })
@@ -80,7 +83,7 @@ onMounted(load)
       <div class="pg-toolbar">
         <h2>客户端列表</h2>
         <div style="display: flex; gap: 8px">
-          <el-input v-model="keyword" placeholder="搜索 MAC / IP / 主机名 / 备注" clearable style="width: 260px" />
+          <el-input v-model="keyword" placeholder="搜索 MAC / IP / 主机名 / 别名 / 网卡" clearable style="width: 280px" />
           <el-button :loading="loading" @click="load">刷新</el-button>
         </div>
       </div>
@@ -95,10 +98,11 @@ onMounted(load)
         </el-tab-pane>
       </el-tabs>
       <el-table v-loading="loading" :data="filtered" row-key="client_id" style="width: 100%" @row-dblclick="open">
-        <el-table-column label="客户端" min-width="200">
+        <el-table-column label="客户端" min-width="260">
           <template #default="{ row }: { row: ClientView }">
-            <div>{{ row.hostname || '-' }}</div>
+            <ClientName stacked :hostname="row.hostname" :remark="row.remark" />
             <div class="pg-mono pg-muted" style="font-size: 12px">{{ row.mac || '-' }} · {{ row.client_ip }}</div>
+            <NicList :interfaces="row.interfaces" />
           </template>
         </el-table-column>
         <el-table-column label="状态" width="200">
@@ -131,11 +135,6 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="最后在线" width="170">
           <template #default="{ row }: { row: ClientView }">{{ fmtTime(row.last_seen_at) }}</template>
-        </el-table-column>
-        <el-table-column label="备注" min-width="160">
-          <template #default="{ row }: { row: ClientView }">
-            <span class="pg-muted">{{ row.remark || '-' }}</span>
-          </template>
         </el-table-column>
         <el-table-column label="操作" width="210" fixed="right">
           <template #default="{ row }: { row: ClientView }">

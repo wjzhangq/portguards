@@ -12,6 +12,7 @@ const actionText: Record<ApprovalAction, { title: string; button: string; done: 
 
 function identityLines(c: ClientView): string {
   return [
+    ...(c.remark ? [`别名：${c.remark}`] : []),
     `主机名：${c.hostname || '-'}`,
     `MAC：${c.mac || '-'}`,
     `IP：${c.client_ip || '-'}`,

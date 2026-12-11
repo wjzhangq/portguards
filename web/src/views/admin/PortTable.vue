@@ -6,6 +6,7 @@ import type { Mode, PortRow, PortsResult } from '@/types'
 import { runCmd, type CmdArgs } from './command'
 import { modes, modeText } from './labels'
 import PortRules from './PortRules.vue'
+import ProcList from './ProcList.vue'
 
 const props = defineProps<{ clientId: string }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -103,23 +104,9 @@ onMounted(load)
           {{ row.open === true ? '是' : row.open === false ? '否' : '-' }}
         </template>
       </el-table-column>
-      <el-table-column label="进程" min-width="200">
+      <el-table-column label="进程" min-width="220">
         <template #default="{ row }: { row: PortRow }">
-          <div v-if="row.procs?.length" class="pg-procs">
-            <el-tooltip
-              v-for="p in row.procs"
-              :key="`${p.proto}-${p.pid}`"
-              :content="p.cmdline || p.name"
-              placement="top"
-            >
-              <span class="pg-proc">
-                <span class="pg-mono">{{ p.name }} ({{ p.pid }})</span>
-                <el-tag v-if="p.container" size="small" style="margin-left: 4px">{{ p.container }}</el-tag>
-                <el-tag v-if="p.via_proxy" size="small" type="info" style="margin-left: 4px">代理</el-tag>
-              </span>
-            </el-tooltip>
-          </div>
-          <span v-else class="pg-muted">—</span>
+          <ProcList :procs="row.procs" />
         </template>
       </el-table-column>
       <el-table-column label="模式" width="210">
@@ -195,16 +182,6 @@ onMounted(load)
   margin-bottom: 12px;
   gap: 8px;
   flex-wrap: wrap;
-}
-.pg-procs {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.pg-proc {
-  display: inline-flex;
-  align-items: center;
-  width: fit-content;
 }
 .pg-sampling {
   display: flex;

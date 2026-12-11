@@ -6,6 +6,8 @@ import { api, errMsg, postForm } from '@/api'
 import { fmtBytes, fmtTime } from '@/format'
 import type { BatchUpgradeResult, ClientView, GitHubImport, UpgradePackage, UpgradeTask } from '@/types'
 import { archLabel, clientSupportsUpgrade, upgradeBlockReason, upgradeLabel, upgradeStatusType } from './upgrade'
+import { clientLabel } from './clientLabel'
+import ClientName from './ClientName.vue'
 
 const maxPackageBytes = 64 * 1024 * 1024
 const route = useRoute()
@@ -32,6 +34,7 @@ let timer = 0
 
 const versions = computed(() => [...new Set(packages.value.map((p) => p.version))])
 const approved = computed(() => clients.value.filter((c) => c.approval === 'approved'))
+const clientByID = computed(() => new Map(clients.value.map((c) => [c.client_id, c])))
 
 function hasPackage(c: ClientView): boolean {
   return packages.value.some((p) => p.version === targetVersion.value && p.arch === c.arch)
@@ -44,9 +47,8 @@ function canSelect(c: ClientView): boolean {
 }
 
 function clientName(id: string): string {
-  const c = clients.value.find((x) => x.client_id === id)
-  if (!c) return id
-  return c.hostname || c.client_ip || id
+  const c = clientByID.value.get(id)
+  return c ? clientLabel(c) : id
 }
 
 function loadPackages() {
@@ -346,7 +348,7 @@ onUnmounted(() => window.clearInterval(timer))
         <el-table-column type="selection" width="42" :selectable="canSelect" />
         <el-table-column label="客户端" min-width="200">
           <template #default="{ row }: { row: ClientView }">
-            <div>{{ row.hostname || '-' }}</div>
+            <ClientName stacked :hostname="row.hostname" :remark="row.remark" />
             <div class="pg-mono pg-muted">{{ row.client_ip }}</div>
           </template>
         </el-table-column>
@@ -383,7 +385,13 @@ onUnmounted(() => window.clearInterval(timer))
       </div>
       <el-table :data="tasks" row-key="id" empty-text="还没有升级记录">
         <el-table-column label="客户端" min-width="160">
-          <template #default="{ row }: { row: UpgradeTask }">{{ clientName(row.client_id) }}</template>
+          <template #default="{ row }: { row: UpgradeTask }">
+            <ClientName
+              stacked
+              :hostname="clientByID.get(row.client_id)?.hostname || row.client_id"
+              :remark="clientByID.get(row.client_id)?.remark"
+            />
+          </template>
         </el-table-column>
         <el-table-column label="版本" min-width="160">
           <template #default="{ row }: { row: UpgradeTask }">{{ row.from_version || '-' }} → {{ row.to_version }}</template>

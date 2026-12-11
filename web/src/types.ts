@@ -111,6 +111,8 @@ export interface Interface {
   name: string
   mac: string
   ipv4?: string[] | null
+  bridge?: boolean
+  kind?: string
 }
 
 export interface ClientView {

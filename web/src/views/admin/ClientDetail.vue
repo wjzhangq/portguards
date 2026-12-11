@@ -4,10 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errMsg } from '@/api'
 import { fmtTime } from '@/format'
-import type { ClientView, Interface } from '@/types'
+import type { ClientView } from '@/types'
 import { approvalText, approvalType, syncText, syncType } from './labels'
 import { changeApproval, type ApprovalAction } from './approval'
+import { clientLabel } from './clientLabel'
 import { clientSupportsUpgrade, upgradeBlockReason } from './upgrade'
+import ClientName from './ClientName.vue'
+import NicList from './NicList.vue'
 import UpgradeDialog from './UpgradeDialog.vue'
 import PortTable from './PortTable.vue'
 import PolicyEditor from './PolicyEditor.vue'
@@ -52,10 +55,10 @@ function patch(body: Record<string, unknown>, okMsg: string) {
 
 function saveRemark() {
   if (new TextEncoder().encode(remark.value).length > 128) {
-    ElMessage.warning('备注不能超过 128 字节')
+    ElMessage.warning('别名不能超过 128 字节')
     return
   }
-  patch({ remark: remark.value }, '备注已保存').then(() => (editingRemark.value = false))
+  patch({ remark: remark.value }, '别名已保存').then(() => (editingRemark.value = false))
 }
 
 const setSelfService = (v: string | number | boolean) =>
@@ -65,7 +68,7 @@ const clearAlert = () => patch({ clear_alert: true }, '告警已清除')
 function remove() {
   const c = client.value
   if (!c) return
-  ElMessageBox.confirm(`确定删除客户端 ${c.hostname || c.mac} 的记录吗？此操作不可恢复。`, '删除客户端', {
+  ElMessageBox.confirm(`确定删除客户端 ${clientLabel(c)} 的记录吗？此操作不可恢复。`, '删除客户端', {
     type: 'warning',
     confirmButtonText: '删除',
     cancelButtonText: '取消',
@@ -91,10 +94,6 @@ const canUpgrade = computed(() => {
   const c = client.value
   return !!c && c.approval === 'approved' && clientSupportsUpgrade(c.arch, c.capabilities)
 })
-const interfaces = computed(() => {
-  const v = client.value?.interfaces
-  return Array.isArray(v) ? (v as Interface[]) : []
-})
 const sshAuditUnavailable = computed(() => {
   const caps = client.value?.capabilities as Record<string, unknown> | null | undefined
   if (!caps || caps.ssh_audit !== false) return ''
@@ -113,7 +112,7 @@ onMounted(load)
       <div class="pg-toolbar">
         <h2>
           <el-button link @click="router.push('/admin')">←</el-button>
-          <span>{{ client.hostname || '-' }}</span>
+          <ClientName :hostname="client.hostname" :remark="client.remark" />
           <span class="pg-mono pg-muted" style="margin-left: 8px; font-size: 14px">{{ client.mac }} · {{ client.client_ip }}</span>
         </h2>
         <div style="display: flex; gap: 8px; align-items: center">
@@ -178,12 +177,9 @@ onMounted(load)
           <el-switch :model-value="client.self_service" @change="setSelfService" />
         </el-descriptions-item>
         <el-descriptions-item label="网卡" :span="3">
-          <span v-if="!interfaces.length">-</span>
-          <div v-for="i in interfaces" :key="i.name" class="pg-mono" style="font-size: 12px">
-            {{ i.name }} {{ i.mac }} {{ (i.ipv4 ?? []).join(', ') }}
-          </div>
+          <NicList :interfaces="client.interfaces" detailed />
         </el-descriptions-item>
-        <el-descriptions-item label="备注" :span="2">
+        <el-descriptions-item label="别名" :span="2">
           <template v-if="editingRemark">
             <el-input v-model="remark" size="small" style="width: 260px" @keyup.enter="saveRemark" />
             <el-button link type="primary" @click="saveRemark">保存</el-button>
