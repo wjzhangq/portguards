@@ -23,31 +23,27 @@ func TestHubUpgradeOnlineClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade failed: %v", err)
 	}
-	m := mustMsg(t)(a.Expect("upgrade", wait))
-	var um UpgradeMsg
-	if err := m.Decode(&um); err != nil {
-		t.Fatal(err)
+	m, args := expectUpgradeCmd(t, a)
+	if args.UpgradeID != up.ID || args.Version != "1.0.0" || args.Arch != "amd64" || args.SHA256 != pkg.SHA256 || args.Force {
+		t.Errorf("upgrade args mismatch: %+v", args)
 	}
-	if um.UpgradeID != up.ID || um.Version != "1.0.0" || um.Arch != "amd64" || um.SHA256 != pkg.SHA256 {
-		t.Errorf("upgrade msg mismatch: %+v", um)
+	if !strings.HasPrefix(args.URL, "http://") || !strings.Contains(args.URL, "/download/upgrade/") {
+		t.Errorf("download url: %s", args.URL)
 	}
-	if !strings.HasPrefix(um.URL, "http://") || !strings.Contains(um.URL, "/download/upgrade/") {
-		t.Errorf("download url: %s", um.URL)
-	}
-	raw := um.URL[strings.LastIndex(um.URL, "/")+1:]
+	raw := args.URL[strings.LastIndex(args.URL, "/")+1:]
 	if b, err := base64.RawURLEncoding.DecodeString(raw); err != nil || len(b) != 32 {
 		t.Errorf("token should be 32 bytes base64url, got %q", raw)
 	}
 
-	a.SendReply("upgrade_result", m.ID, m.ID, map[string]any{"ok": true, "upgrade_id": up.ID, "stage": "restarting"})
-	eventuallyStatus(t, e, up.ID, store.UpgradeRestarting)
+	acceptUpgrade(a, m, up.ID)
+	eventuallyStatus(t, e, up.ID, store.UpgradeAccepted)
 	row, err := e.st.ClientByID(context.Background(), id)
 	if err != nil || row.AgentVersion != "0.3.0" {
-		t.Fatalf("version changed before hello confirm: %+v %v", row, err)
+		t.Fatalf("version changed before upgrade_succeeded: %+v %v", row, err)
 	}
 }
 
-func TestHubUpgradeHelloConfirmsSuccess(t *testing.T) {
+func TestHubUpgradeSucceededEvent(t *testing.T) {
 	e := newEnv(t)
 	pkg := createPackage(t, e.st, "1.0.0", "amd64")
 	a := e.join("10.0.0.1", "mac-001")
@@ -56,9 +52,30 @@ func TestHubUpgradeHelloConfirmsSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := mustMsg(t)(a.Expect("upgrade", wait))
-	a.SendReply("upgrade_result", m.ID, m.ID, map[string]any{"ok": true, "upgrade_id": up.ID, "stage": "restarting"})
-	eventuallyStatus(t, e, up.ID, store.UpgradeRestarting)
+	m, _ := expectUpgradeCmd(t, a)
+	acceptUpgrade(a, m, up.ID)
+	eventuallyStatus(t, e, up.ID, store.UpgradeAccepted)
+	a.Send("event", map[string]any{
+		"event": "upgrade_succeeded", "upgrade_id": up.ID, "from": "0.3.0", "to": "1.0.0",
+	})
+	eventuallyStatus(t, e, up.ID, store.UpgradeSucceeded)
+	if _, err := a.Recv(150 * time.Millisecond); err == nil {
+		t.Fatal("server replied to event")
+	}
+}
+
+func TestHubUpgradeHelloDoesNotConfirm(t *testing.T) {
+	e := newEnv(t)
+	pkg := createPackage(t, e.st, "1.0.0", "amd64")
+	a := e.join("10.0.0.1", "mac-001")
+	id := e.clientID("10.0.0.1")
+	up, err := e.hub.Upgrade(context.Background(), id, pkg.ID, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := expectUpgradeCmd(t, a)
+	acceptUpgrade(a, m, up.ID)
+	eventuallyStatus(t, e, up.ID, store.UpgradeAccepted)
 
 	a.Close()
 	eventually(t, func() bool { return !e.hub.Online(id) })
@@ -68,7 +85,10 @@ func TestHubUpgradeHelloConfirmsSuccess(t *testing.T) {
 	h["last_upgrade"] = map[string]any{"upgrade_id": up.ID, "from_version": "0.3.0", "to_version": "1.0.0"}
 	b.Send("hello", h)
 	mustMsg(t)(b.Expect("welcome", wait))
-	eventuallyStatus(t, e, up.ID, store.UpgradeSucceeded)
+	upt, err := e.st.UpgradeByID(context.Background(), up.ID)
+	if err != nil || upt.Status != store.UpgradeAccepted {
+		t.Fatalf("hello changed upgrade: %+v %v", upt, err)
+	}
 }
 
 func TestHubUpgradeHelloIgnoresOtherClient(t *testing.T) {
@@ -80,18 +100,19 @@ func TestHubUpgradeHelloIgnoresOtherClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustMsg(t)(a.Expect("upgrade", wait))
+	mustMsg(t)(a.Expect("cmd", wait))
 	b.Close()
 	eventually(t, func() bool { return !e.hub.Online(e.clientID("10.0.0.2")) })
 	c := e.dial()
 	h := hello("10.0.0.2", "mac-002", 42, 126)
 	h["agent_version"] = "1.0.0"
-	h["last_upgrade"] = map[string]any{"upgrade_id": up.ID, "from_version": "0.3.0", "to_version": "1.0.0"}
 	c.Send("hello", h)
 	mustMsg(t)(c.Expect("welcome", wait))
+	c.Send("event", map[string]any{"event": "upgrade_succeeded", "upgrade_id": up.ID, "from": "0.3.0", "to": "1.0.0"})
+	time.Sleep(150 * time.Millisecond)
 	upt, err := e.st.UpgradeByID(context.Background(), up.ID)
 	if err != nil || upt.Status != store.UpgradeSent {
-		t.Fatalf("other client's hello changed upgrade: %+v %v", upt, err)
+		t.Fatalf("other client changed upgrade: %+v %v", upt, err)
 	}
 }
 
@@ -103,12 +124,15 @@ func TestHubUpgradeFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := mustMsg(t)(a.Expect("upgrade", wait))
-	a.SendReply("upgrade_result", m.ID, m.ID, map[string]any{
-		"ok": false, "upgrade_id": up.ID, "stage": "download",
-		"error": map[string]any{"code": "checksum_mismatch", "message": "bad hash"},
+	m, _ := expectUpgradeCmd(t, a)
+	a.SendReply("cmd_result", "r-"+m.ID, m.ID, map[string]any{
+		"ok": false, "error": map[string]any{"code": "invalid_argument", "message": "bad version"},
 	})
 	eventuallyStatus(t, e, up.ID, store.UpgradeFailed)
+	row, err := e.st.UpgradeByID(context.Background(), up.ID)
+	if err != nil || row.Error != "bad version" || row.Stage != "rejected" {
+		t.Fatalf("stored %+v %v", row, err)
+	}
 }
 
 func TestHubUpgradeNotReadyStaysQueued(t *testing.T) {
@@ -141,11 +165,9 @@ func TestHubUpgradeNotReadyStaysQueued(t *testing.T) {
 	var s SyncMsg
 	m.Decode(&s)
 	a.SendReply("sync_result", "r-"+m.ID, m.ID, map[string]any{"ok": true, "revision": s.Revision})
-	got := mustMsg(t)(a.Expect("upgrade", wait))
-	var um UpgradeMsg
-	got.Decode(&um)
-	if um.UpgradeID != up.ID {
-		t.Errorf("upgrade msg mismatch: %+v", um)
+	_, args := expectUpgradeCmd(t, a)
+	if args.UpgradeID != up.ID {
+		t.Errorf("upgrade args mismatch: %+v", args)
 	}
 }
 
@@ -168,15 +190,13 @@ func TestHubUpgradeDisconnectedClient(t *testing.T) {
 	b.Send("hello", hello("10.0.0.1", "mac-001", 42, 126))
 	mustMsg(t)(b.Expect("welcome", wait))
 	e.syncOK(b, 42)
-	got := mustMsg(t)(b.Expect("upgrade", wait))
-	var um UpgradeMsg
-	got.Decode(&um)
-	if um.UpgradeID != up.ID {
-		t.Errorf("upgrade id %s", um.UpgradeID)
+	_, args := expectUpgradeCmd(t, b)
+	if args.UpgradeID != up.ID {
+		t.Errorf("upgrade id %s", args.UpgradeID)
 	}
 }
 
-func TestHubUpgradeNoReplyStaysSent(t *testing.T) {
+func TestHubUpgradeNoReplyFails(t *testing.T) {
 	opts := DefaultOptions(60)
 	opts.ReplyTimeout = 100 * time.Millisecond
 	e := newEnv(t, func(o *Options) { *o = opts })
@@ -186,11 +206,10 @@ func TestHubUpgradeNoReplyStaysSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eventuallyStatus(t, e, up.ID, store.UpgradeSent)
-	time.Sleep(200 * time.Millisecond)
+	eventuallyStatus(t, e, up.ID, store.UpgradeFailed)
 	upt, err := e.st.UpgradeByID(context.Background(), up.ID)
-	if err != nil || upt.Status != store.UpgradeSent {
-		t.Fatalf("timeout should leave sent, got %+v %v", upt, err)
+	if err != nil || upt.Error != "client did not acknowledge upgrade" {
+		t.Fatalf("timeout should fail the upgrade, got %+v %v", upt, err)
 	}
 }
 
@@ -202,8 +221,8 @@ func TestHubUpgradeShutdownMarksRestarting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustMsg(t)(a.Expect("upgrade", wait))
-	a.Send("event", map[string]any{"event": "shutdown", "reason": "upgrade"})
+	mustMsg(t)(a.Expect("cmd", wait))
+	a.Send("event", map[string]any{"event": "shutdown", "reason": "upgrade", "upgrade_id": up.ID})
 	eventuallyStatus(t, e, up.ID, store.UpgradeRestarting)
 	if _, err := a.Recv(150 * time.Millisecond); err == nil {
 		t.Fatal("server replied to event")
@@ -305,7 +324,7 @@ func TestHubUpgradeSentNotCancelable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustMsg(t)(a.Expect("upgrade", wait))
+	mustMsg(t)(a.Expect("cmd", wait))
 	eventuallyStatus(t, e, up.ID, store.UpgradeSent)
 	if err := e.hub.CancelUpgrade(context.Background(), up.ID, "admin"); !errors.Is(err, ErrNotCancelable) {
 		t.Fatalf("expected ErrNotCancelable, got %v", err)
@@ -375,11 +394,9 @@ func TestHubUpgradeHTTPSURL(t *testing.T) {
 	if _, err := e.hub.Upgrade(context.Background(), e.clientID("10.0.0.1"), pkg.ID, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	m := mustMsg(t)(a.Expect("upgrade", wait))
-	var um UpgradeMsg
-	m.Decode(&um)
-	if !strings.HasPrefix(um.URL, "https://") {
-		t.Fatalf("url %s", um.URL)
+	_, args := expectUpgradeCmd(t, a)
+	if !strings.HasPrefix(args.URL, "https://") {
+		t.Fatalf("url %s", args.URL)
 	}
 }
 
@@ -478,36 +495,19 @@ func TestHubForceUpgradeMissingArch(t *testing.T) {
 	if _, err := e.hub.Upgrade(context.Background(), id, pkg.ID, "admin"); !errors.Is(err, ErrUpgradeUnsupported) {
 		t.Fatalf("expected unsupported, got %v", err)
 	}
-	up, err := e.hub.ForceUpgrade(context.Background(), id, pkg.ID, "admin")
-	if err != nil {
-		t.Fatal(err)
+	if _, err := e.hub.ForceUpgrade(context.Background(), id, pkg.ID, "admin"); !errors.Is(err, ErrUpgradeUnsupported) {
+		t.Fatalf("force without arch: %v", err)
 	}
-	m := mustMsg(t)(a.Expect("upgrade", wait))
-	var um UpgradeMsg
-	if err := m.Decode(&um); err != nil {
-		t.Fatal(err)
-	}
-	if um.UpgradeID != up.ID || um.Arch != "amd64" || um.Version != "1.0.0" || !up.Forced {
-		t.Fatalf("upgrade: %+v msg %+v", up, um)
-	}
-	row, err := e.st.UpgradeByID(context.Background(), up.ID)
-	if err != nil || !row.Forced || row.Status != store.UpgradeSent {
-		t.Fatalf("stored %+v %v", row, err)
-	}
-	logs, _, err := e.st.QueryAudit(context.Background(), store.AuditFilter{Action: "upgrade_request", ClientID: id})
-	if err != nil || len(logs) != 1 || !strings.Contains(string(logs[0].Detail), `"force":"true"`) {
-		t.Fatalf("audit %+v %v", logs, err)
+	if _, err := a.Recv(150 * time.Millisecond); err == nil {
+		t.Fatal("force dispatched without upgrade support")
 	}
 }
 
 func TestHubForceUpgradeDispatchesAfterSync(t *testing.T) {
 	e := newEnv(t)
-	pkg := createPackage(t, e.st, "1.0.0", "amd64")
+	pkg := createPackage(t, e.st, "0.3.0", "amd64")
 	a := e.dial()
-	h := hello("10.0.0.1", "mac-001", 41, 125)
-	delete(h, "arch")
-	h["capabilities"] = map[string]any{"sampling": true}
-	a.Send("hello", h)
+	a.Send("hello", hello("10.0.0.1", "mac-001", 41, 125))
 	m := mustMsg(t)(a.Expect("pending", wait))
 	var p Pending
 	m.Decode(&p)
@@ -529,11 +529,9 @@ func TestHubForceUpgradeDispatchesAfterSync(t *testing.T) {
 	var s SyncMsg
 	m.Decode(&s)
 	a.SendReply("sync_result", "r-"+m.ID, m.ID, map[string]any{"ok": true, "revision": s.Revision})
-	got := mustMsg(t)(a.Expect("upgrade", wait))
-	var um UpgradeMsg
-	got.Decode(&um)
-	if um.UpgradeID != up.ID || um.Arch != "amd64" {
-		t.Fatalf("dispatched %+v", um)
+	_, args := expectUpgradeCmd(t, a)
+	if args.UpgradeID != up.ID || args.Version != "0.3.0" || !args.Force {
+		t.Fatalf("dispatched %+v", args)
 	}
 }
 
@@ -549,11 +547,9 @@ func TestHubForceUpgradeSameVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := mustMsg(t)(a.Expect("upgrade", wait))
-	var um UpgradeMsg
-	m.Decode(&um)
-	if um.UpgradeID != up.ID || um.Version != "0.3.0" {
-		t.Fatalf("msg %+v", um)
+	_, args := expectUpgradeCmd(t, a)
+	if args.UpgradeID != up.ID || args.Version != "0.3.0" || !args.Force {
+		t.Fatalf("args %+v", args)
 	}
 }
 
@@ -565,11 +561,113 @@ func TestHubUpgradeUnknownTypeFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := mustMsg(t)(a.Expect("upgrade", wait))
+	m, _ := expectUpgradeCmd(t, a)
 	a.SendReply("error", "e-1", m.ID, map[string]any{"error": map[string]any{"code": "unknown_type", "message": "unknown"}})
 	eventuallyStatus(t, e, up.ID, store.UpgradeFailed)
 	row, err := e.st.UpgradeByID(context.Background(), up.ID)
 	if err != nil || row.Error != "client does not recognize upgrade" {
 		t.Fatalf("stored %+v %v", row, err)
 	}
+}
+
+func TestHubUpgradeUnknownCommandFails(t *testing.T) {
+	e := newEnv(t)
+	pkg := createPackage(t, e.st, "1.0.0", "amd64")
+	a := e.join("10.0.0.1", "mac-001")
+	up, err := e.hub.Upgrade(context.Background(), e.clientID("10.0.0.1"), pkg.ID, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := expectUpgradeCmd(t, a)
+	a.SendReply("cmd_result", "r-"+m.ID, m.ID, map[string]any{
+		"ok": false, "error": map[string]any{"code": "unknown_command", "message": "unknown command"},
+	})
+	eventuallyStatus(t, e, up.ID, store.UpgradeFailed)
+	row, err := e.st.UpgradeByID(context.Background(), up.ID)
+	if err != nil || row.Error != "client does not recognize upgrade" {
+		t.Fatalf("stored %+v %v", row, err)
+	}
+}
+
+func TestHubUpgradeProgressAndFailure(t *testing.T) {
+	e := newEnv(t)
+	pkg := createPackage(t, e.st, "1.0.0", "amd64")
+	a := e.join("10.0.0.1", "mac-001")
+	up, err := e.hub.Upgrade(context.Background(), e.clientID("10.0.0.1"), pkg.ID, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := expectUpgradeCmd(t, a)
+	acceptUpgrade(a, m, up.ID)
+	eventuallyStatus(t, e, up.ID, store.UpgradeAccepted)
+	a.Send("event", map[string]any{
+		"event": "upgrade_progress", "upgrade_id": up.ID, "stage": "download", "bytes": 10, "total": 20,
+	})
+	eventually(t, func() bool {
+		upt, err := e.st.UpgradeByID(context.Background(), up.ID)
+		return err == nil && upt.Status == store.UpgradeAccepted && upt.Stage == "download"
+	})
+	a.Send("event", map[string]any{
+		"event": "upgrade_failed", "upgrade_id": up.ID, "stage": "verify", "error": "sha256 mismatch",
+	})
+	eventually(t, func() bool {
+		upt, err := e.st.UpgradeByID(context.Background(), up.ID)
+		return err == nil && upt.Status == store.UpgradeFailed && upt.Stage == "verify" && upt.Error == "sha256 mismatch"
+	})
+}
+
+func TestHubUpgradeRolledBack(t *testing.T) {
+	e := newEnv(t)
+	pkg := createPackage(t, e.st, "1.0.0", "amd64")
+	a := e.join("10.0.0.1", "mac-001")
+	up, err := e.hub.Upgrade(context.Background(), e.clientID("10.0.0.1"), pkg.ID, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := expectUpgradeCmd(t, a)
+	acceptUpgrade(a, m, up.ID)
+	eventuallyStatus(t, e, up.ID, store.UpgradeAccepted)
+	a.Send("event", map[string]any{
+		"event": "upgrade_rolled_back", "upgrade_id": up.ID, "stage": "start", "error": "upgrade did not complete",
+	})
+	eventually(t, func() bool {
+		upt, err := e.st.UpgradeByID(context.Background(), up.ID)
+		return err == nil && upt.Status == store.UpgradeFailed && upt.Stage == "start" && upt.Error == "upgrade did not complete"
+	})
+}
+
+func TestHubUpgradeLateSuccessFromUnknown(t *testing.T) {
+	e := newEnv(t)
+	pkg := createPackage(t, e.st, "1.0.0", "amd64")
+	a := e.join("10.0.0.1", "mac-001")
+	id := e.clientID("10.0.0.1")
+	up := &store.Upgrade{
+		ID: store.NewUpgradeID(), ClientID: id, PackageID: pkg.ID,
+		FromVersion: "0.3.0", ToVersion: "1.0.0", Status: store.UpgradeUnknown, Operator: "admin",
+		CreatedAt: time.Now(),
+	}
+	if err := e.st.CreateUpgrade(context.Background(), up); err != nil {
+		t.Fatal(err)
+	}
+	a.Send("event", map[string]any{"event": "upgrade_succeeded", "upgrade_id": up.ID, "from": "0.3.0", "to": "1.0.0"})
+	eventuallyStatus(t, e, up.ID, store.UpgradeSucceeded)
+}
+
+func expectUpgradeCmd(t *testing.T, a *hubtest.Agent) (hubtest.Msg, upgradeArgs) {
+	t.Helper()
+	m := mustMsg(t)(a.Expect("cmd", wait))
+	var msg upgradeCmd
+	if err := m.Decode(&msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.Cmd != "upgrade" {
+		t.Fatalf("cmd %s", msg.Cmd)
+	}
+	return m, msg.Args
+}
+
+func acceptUpgrade(a *hubtest.Agent, m hubtest.Msg, id string) {
+	a.SendReply("cmd_result", "r-"+m.ID, m.ID, map[string]any{
+		"ok": true, "result": map[string]any{"state": "accepted", "upgrade_id": id},
+	})
 }

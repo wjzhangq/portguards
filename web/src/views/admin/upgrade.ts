@@ -3,6 +3,7 @@ import type { UpgradeStatus } from '@/types'
 export const upgradeStatusText: Record<string, string> = {
   queued: '排队中',
   sent: '已下发',
+  accepted: '已接受',
   restarting: '重启中',
   succeeded: '成功',
   failed: '失败',
@@ -13,6 +14,7 @@ export const upgradeStatusText: Record<string, string> = {
 export const upgradeStatusType: Record<string, 'info' | 'warning' | 'success' | 'danger'> = {
   queued: 'info',
   sent: 'warning',
+  accepted: 'warning',
   restarting: 'warning',
   succeeded: 'success',
   failed: 'danger',
@@ -35,4 +37,19 @@ export function clientSupportsUpgrade(arch: string, capabilities: unknown): bool
   if (arch !== 'amd64' && arch !== 'arm64') return false
   if (!capabilities || typeof capabilities !== 'object') return false
   return (capabilities as { upgrade?: unknown }).upgrade === true
+}
+
+function upgradeUnavailable(capabilities: unknown): string {
+  if (!capabilities || typeof capabilities !== 'object') return ''
+  const reason = (capabilities as { upgrade_unavailable?: unknown }).upgrade_unavailable
+  return typeof reason === 'string' ? reason : ''
+}
+
+/** Why the upgrade button is unavailable. Empty when the client can be upgraded. */
+export function upgradeBlockReason(arch: string, capabilities: unknown): string {
+  if (clientSupportsUpgrade(arch, capabilities)) return ''
+  const reason = upgradeUnavailable(capabilities)
+  if (reason) return `不支持远程升级：${reason}`
+  if (arch !== 'amd64' && arch !== 'arm64') return '未报告架构或不支持远程升级'
+  return '不支持远程升级'
 }

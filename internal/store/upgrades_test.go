@@ -1029,3 +1029,53 @@ func TestDownloadTokenConcurrent(t *testing.T) {
 		t.Fatalf("want exactly 3 successful downloads, got %d", got)
 	}
 }
+
+func TestAcceptedUpgradeBlocksAnother(t *testing.T) {
+	s, ctx := openTestUpgrade(t)
+	client := &Client{MAC: "aa:bb:cc:dd:ee:91", ClientIP: "10.0.0.91"}
+	if err := s.CreateClient(ctx, client); err != nil {
+		t.Fatal(err)
+	}
+	pkg := &UpgradePackage{Version: "1.0.0", Arch: "amd64", SHA256: "sha-acc", Size: 8, UploadedBy: "admin"}
+	if err := s.CreatePackage(ctx, pkg); err != nil {
+		t.Fatal(err)
+	}
+	up := &Upgrade{ID: "upg_acc", ClientID: client.ID, PackageID: pkg.ID, ToVersion: "1.0.0", Status: UpgradeAccepted, Operator: "admin"}
+	if err := s.CreateUpgrade(ctx, up); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ActiveUpgrade(ctx, client.ID)
+	if err != nil || got.Status != UpgradeAccepted {
+		t.Fatalf("active %+v %v", got, err)
+	}
+	other := &Upgrade{ID: "upg_acc2", ClientID: client.ID, PackageID: pkg.ID, ToVersion: "1.0.0", Status: UpgradeQueued, Operator: "admin"}
+	if err := s.CreateUpgrade(ctx, other); !errors.Is(err, ErrConflict) {
+		t.Fatalf("second active upgrade: %v", err)
+	}
+}
+
+func TestFinishUpgradeFromUnknown(t *testing.T) {
+	s, ctx := openTestUpgrade(t)
+	client := &Client{MAC: "aa:bb:cc:dd:ee:92", ClientIP: "10.0.0.92"}
+	if err := s.CreateClient(ctx, client); err != nil {
+		t.Fatal(err)
+	}
+	pkg := &UpgradePackage{Version: "1.0.0", Arch: "amd64", SHA256: "sha-unk", Size: 8, UploadedBy: "admin"}
+	if err := s.CreatePackage(ctx, pkg); err != nil {
+		t.Fatal(err)
+	}
+	up := &Upgrade{ID: "upg_unknown", ClientID: client.ID, PackageID: pkg.ID, ToVersion: "1.0.0", Status: UpgradeUnknown, Operator: "admin"}
+	if err := s.CreateUpgrade(ctx, up); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishUpgrade(ctx, up.ID, UpgradeSucceeded, "succeeded", "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.UpgradeByID(ctx, up.ID)
+	if err != nil || got.Status != UpgradeSucceeded {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if err := s.FinishUpgrade(ctx, up.ID, UpgradeFailed, "err", "", time.Now()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("succeeded should stay closed, got %v", err)
+	}
+}

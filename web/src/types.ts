@@ -263,7 +263,7 @@ export interface UpgradePackage {
   created_at: string
 }
 
-export type UpgradeStatus = 'queued' | 'sent' | 'restarting' | 'succeeded' | 'failed' | 'unknown' | 'canceled'
+export type UpgradeStatus = 'queued' | 'sent' | 'accepted' | 'restarting' | 'succeeded' | 'failed' | 'unknown' | 'canceled'
 
 export interface UpgradeTask {
   id: string

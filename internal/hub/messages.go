@@ -48,34 +48,46 @@ type Hello struct {
 	Capabilities   json.RawMessage `json:"capabilities"`
 	ProtectedPorts []int           `json:"protected_ports"`
 	Arch           string          `json:"arch,omitempty"`
-	LastUpgrade    *LastUpgrade    `json:"last_upgrade,omitempty"`
 }
 
-// LastUpgrade reports the most recent upgrade attempt in hello (protocol.md 8.6).
-type LastUpgrade struct {
-	UpgradeID   string `json:"upgrade_id"`
-	FromVersion string `json:"from_version"`
-	ToVersion   string `json:"to_version"`
+// upgradeCmd is a cmd whose command is upgrade (protocol.md 8.6).
+// It carries no revision.
+type upgradeCmd struct {
+	Cmd      string      `json:"cmd"`
+	Operator string      `json:"operator,omitempty"`
+	Args     upgradeArgs `json:"args"`
 }
 
-// UpgradeMsg is the body of an upgrade command (protocol.md 8.6).
-type UpgradeMsg struct {
+// upgradeArgs is the upgrade command payload.
+type upgradeArgs struct {
 	UpgradeID string `json:"upgrade_id"`
 	Version   string `json:"version"`
 	Arch      string `json:"arch"`
 	URL       string `json:"url"`
 	SHA256    string `json:"sha256"`
 	Size      int64  `json:"size"`
-	Operator  string `json:"operator"`
-	ExpiresAt string `json:"expires_at"`
+	Force     bool   `json:"force"`
 }
 
-// UpgradeResult is the body of upgrade_result (protocol.md 8.6).
-type UpgradeResult struct {
-	OK        bool      `json:"ok"`
-	UpgradeID string    `json:"upgrade_id"`
-	Stage     string    `json:"stage"`
-	Error     *ErrorObj `json:"error,omitempty"`
+// upgradeAck is the immediate cmd_result for an upgrade command.
+type upgradeAck struct {
+	OK     bool            `json:"ok"`
+	Error  *ErrorObj       `json:"error,omitempty"`
+	Result *upgradeAckBody `json:"result,omitempty"`
+}
+
+type upgradeAckBody struct {
+	State     string `json:"state"`
+	UpgradeID string `json:"upgrade_id"`
+}
+
+// upgradeEvent is an upgrade progress or terminal event (protocol.md 7.3, 8.6).
+type upgradeEvent struct {
+	Event     string `json:"event"`
+	Reason    string `json:"reason,omitempty"`
+	UpgradeID string `json:"upgrade_id,omitempty"`
+	Stage     string `json:"stage,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // upgradeCapability returns capabilities.upgrade, or nil when absent.

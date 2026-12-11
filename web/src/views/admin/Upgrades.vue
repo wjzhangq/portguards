@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox, type TableInstance, type UploadFile, type Uplo
 import { api, errMsg, postForm } from '@/api'
 import { fmtBytes, fmtTime } from '@/format'
 import type { BatchUpgradeResult, ClientView, GitHubImport, UpgradePackage, UpgradeTask } from '@/types'
-import { archLabel, clientSupportsUpgrade, upgradeLabel, upgradeStatusType } from './upgrade'
+import { archLabel, clientSupportsUpgrade, upgradeBlockReason, upgradeLabel, upgradeStatusType } from './upgrade'
 
 const maxPackageBytes = 64 * 1024 * 1024
 const route = useRoute()
@@ -21,7 +21,6 @@ const arch = ref<'amd64' | 'arm64'>('amd64')
 const file = ref<File | null>(null)
 const targetVersion = ref('')
 const force = ref(false)
-const forceArch = ref<'amd64' | 'arm64'>('amd64')
 const selected = ref<ClientView[]>([])
 const batchResult = ref<BatchUpgradeResult[]>([])
 const importResult = ref<GitHubImport | null>(null)
@@ -34,19 +33,14 @@ let timer = 0
 const versions = computed(() => [...new Set(packages.value.map((p) => p.version))])
 const approved = computed(() => clients.value.filter((c) => c.approval === 'approved'))
 
-function chosenArch(c: ClientView): string {
-  return force.value ? forceArch.value : c.arch
-}
-
 function hasPackage(c: ClientView): boolean {
-  const arch = chosenArch(c)
-  return packages.value.some((p) => p.version === targetVersion.value && p.arch === arch)
+  return packages.value.some((p) => p.version === targetVersion.value && p.arch === c.arch)
 }
 
 function canSelect(c: ClientView): boolean {
-  if (!targetVersion.value || !hasPackage(c)) return false
+  if (!targetVersion.value || !hasPackage(c) || !clientSupportsUpgrade(c.arch, c.capabilities)) return false
   if (force.value) return true
-  return clientSupportsUpgrade(c.arch, c.capabilities) && c.agent_version !== targetVersion.value
+  return c.agent_version !== targetVersion.value
 }
 
 function clientName(id: string): string {
@@ -151,7 +145,7 @@ function uploadPackage() {
     return
   }
   if (!file.value) {
-    ElMessage.warning('请选择 tar.gz 升级包')
+    ElMessage.warning('请选择 portguard 可执行文件')
     return
   }
   const body = new FormData()
@@ -199,9 +193,8 @@ function runUpgrade() {
     return
   }
   const ids = selected.value.map((c) => c.client_id)
-  const label = archLabel(forceArch.value)
   const prompt = force.value
-    ? `将 ${ids.length} 台客户端强制升级到 ${targetVersion.value}（${label}）？未上报架构的客户端也会收到升级包。客户端不支持升级时不会安装；架构选错会被客户端拒绝。离线客户端会在下次同步成功后开始。`
+    ? `向 ${ids.length} 台客户端重新安装 ${targetVersion.value}？只对已支持远程升级的客户端生效。离线客户端会在下次同步成功后开始。`
     : `将 ${ids.length} 台客户端升级到 ${targetVersion.value}？离线客户端会在下次同步成功后开始。`
   upgrading.value = true
   ElMessageBox.confirm(prompt, '升级客户端', {
@@ -210,14 +203,11 @@ function runUpgrade() {
     cancelButtonText: '取消',
   })
     .then(() => {
-      const body: { client_ids: string[]; version: string; force?: boolean; arch?: string } = {
+      const body: { client_ids: string[]; version: string; force?: boolean } = {
         client_ids: ids,
         version: targetVersion.value,
       }
-      if (force.value) {
-        body.force = true
-        body.arch = forceArch.value
-      }
+      if (force.value) body.force = true
       return api.post<BatchUpgradeResult[]>('/upgrades/batch', body)
     })
     .then((rows) => {
@@ -247,7 +237,7 @@ watch(targetVersion, () => {
   nextTick().then(selectFromQuery)
 })
 
-watch([force, forceArch], () => {
+watch(force, () => {
   tableRef.value?.clearSelection()
   selected.value = []
   nextTick().then(selectFromQuery)
@@ -256,7 +246,7 @@ watch([force, forceArch], () => {
 onMounted(() => {
   load()
   timer = window.setInterval(() => {
-    loadTasks().catch(() => undefined)
+    Promise.all([loadTasks(), loadClients()]).catch(() => undefined)
   }, 5000)
 })
 onUnmounted(() => window.clearInterval(timer))
@@ -279,7 +269,7 @@ onUnmounted(() => window.clearInterval(timer))
           {{ item.arch }}：{{ item.error || '已导入' }}
         </div>
       </el-alert>
-      <p class="pg-muted">也可以手动上传 tar.gz，根目录需包含 portguard 和 pgctl。</p>
+      <p class="pg-muted">也可以手动上传单个 portguard 可执行文件。</p>
       <div class="pg-upload">
         <el-input v-model="version" placeholder="版本号，如 0.4.0" maxlength="64" style="width: 180px" />
         <el-select v-model="arch" style="width: 120px">
@@ -337,18 +327,14 @@ onUnmounted(() => window.clearInterval(timer))
           <el-select v-model="targetVersion" placeholder="目标版本" clearable style="width: 180px">
             <el-option v-for="v in versions" :key="v" :label="v" :value="v" />
           </el-select>
-          <el-checkbox v-model="force">强制升级</el-checkbox>
-          <el-select v-if="force" v-model="forceArch" style="width: 110px">
-            <el-option label="x86" value="amd64" />
-            <el-option label="arm64" value="arm64" />
-          </el-select>
+          <el-checkbox v-model="force">重新安装当前版本</el-checkbox>
           <el-button type="primary" :loading="upgrading" :disabled="!selected.length" @click="runUpgrade">
             升级所选（{{ selected.length }}）
           </el-button>
         </div>
       </div>
       <p v-if="force" class="pg-muted">
-        未上报架构和版本的客户端也会推送，默认架构是 x86。客户端不支持升级时不会安装；架构选错会被客户端拒绝。
+        允许选择已经是目标版本的客户端，再装一次。不能跳过架构检查，也不能升级不支持远程升级的客户端。
       </p>
       <el-table
         ref="tableRef"
@@ -375,18 +361,12 @@ onUnmounted(() => window.clearInterval(timer))
         </el-table-column>
         <el-table-column label="可升级" min-width="180">
           <template #default="{ row }: { row: ClientView }">
-            <template v-if="force">
-              <span v-if="!targetVersion" class="pg-muted">请选择目标版本</span>
-              <span v-else-if="!hasPackage(row)" class="pg-muted">没有 {{ archLabel(forceArch) }} 的 {{ targetVersion }}</span>
-              <span v-else>强制升级（{{ archLabel(forceArch) }}）</span>
-            </template>
-            <template v-else>
-              <span v-if="!clientSupportsUpgrade(row.arch, row.capabilities)" class="pg-muted">不支持远程升级</span>
-              <span v-else-if="!targetVersion" class="pg-muted">请选择目标版本</span>
-              <span v-else-if="row.agent_version === targetVersion" class="pg-muted">已是该版本</span>
-              <span v-else-if="!hasPackage(row)" class="pg-muted">没有 {{ row.arch }} 的 {{ targetVersion }}</span>
-              <span v-else>可以升级</span>
-            </template>
+            <span v-if="!clientSupportsUpgrade(row.arch, row.capabilities)" class="pg-muted">{{ upgradeBlockReason(row.arch, row.capabilities) }}</span>
+            <span v-else-if="!targetVersion" class="pg-muted">请选择目标版本</span>
+            <span v-else-if="!hasPackage(row)" class="pg-muted">没有 {{ archLabel(row.arch) }} 的 {{ targetVersion }}</span>
+            <span v-else-if="row.agent_version === targetVersion && !force" class="pg-muted">已是该版本</span>
+            <span v-else-if="force && row.agent_version === targetVersion">重新安装 {{ targetVersion }}</span>
+            <span v-else>可以升级</span>
           </template>
         </el-table-column>
       </el-table>

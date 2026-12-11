@@ -33,8 +33,8 @@ func (h *Hub) Upgrade(ctx context.Context, clientID string, packageID int64, ope
 	return h.upgrade(ctx, clientID, packageID, operator, false)
 }
 
-// ForceUpgrade queues an upgrade even when the client has not reported arch,
-// version, or capabilities.upgrade. The package arch is sent as chosen.
+// ForceUpgrade queues a reinstall of the version the client is already running.
+// It still requires hello.arch and capabilities.upgrade.
 func (h *Hub) ForceUpgrade(ctx context.Context, clientID string, packageID int64, operator string) (*store.Upgrade, error) {
 	return h.upgrade(ctx, clientID, packageID, operator, true)
 }
@@ -68,10 +68,8 @@ func (h *Hub) upgradeLocked(ctx context.Context, clientID string, pkg *store.Upg
 	if c != nil {
 		arch, caps, version = c.hello.Arch, c.hello.Capabilities, c.hello.AgentVersion
 	}
-	if !force {
-		if err := checkUpgradeTarget(arch, caps, version, pkg); err != nil {
-			return nil, err
-		}
+	if err := checkUpgradeTarget(arch, caps, version, pkg, force); err != nil {
+		return nil, err
 	}
 	now := h.now()
 	up := &store.Upgrade{
@@ -127,20 +125,25 @@ func (h *Hub) dispatchUpgradeLocked(ctx context.Context, c *Conn, up *store.Upgr
 	if c == nil || !c.ready.Load() {
 		return nil
 	}
-	if err := h.rejectIfNotForced(ctx, c, up, pkg); err != nil {
+	if err := h.rejectUpgradeTarget(ctx, c, up, pkg); err != nil {
 		return err
 	}
-	expiresAt := h.now().Add(upgradeTokenTTL)
-	raw, err := h.st.CreateDownloadToken(ctx, up.ID, up.ClientID, expiresAt)
+	raw, err := h.st.CreateDownloadToken(ctx, up.ID, up.ClientID, h.now().Add(upgradeTokenTTL))
 	if err != nil {
 		return fmt.Errorf("create token: %w", err)
 	}
-	msg := UpgradeMsg{
-		UpgradeID: up.ID, Version: pkg.Version, Arch: pkg.Arch, URL: downloadURL(c, raw),
-		SHA256: pkg.SHA256, Size: pkg.Size, Operator: up.Operator,
-		ExpiresAt: expiresAt.UTC().Format(time.RFC3339),
+	msg := upgradeCmd{
+		Cmd: "upgrade", Operator: up.Operator,
+		Args: upgradeArgs{
+			UpgradeID: up.ID, Version: pkg.Version, Arch: pkg.Arch, URL: downloadURL(c, raw),
+			SHA256: pkg.SHA256, Size: pkg.Size, Force: up.Forced,
+		},
 	}
-	wait, err := c.startRequest("upgrade", msg)
+	return h.sendUpgrade(ctx, c, up, msg)
+}
+
+func (h *Hub) sendUpgrade(ctx context.Context, c *Conn, up *store.Upgrade, msg upgradeCmd) error {
+	wait, err := c.startRequest("cmd", msg)
 	if err != nil {
 		slog.Debug("upgrade send failed", "upgrade_id", up.ID, "err", err)
 		return nil
@@ -151,7 +154,7 @@ func (h *Hub) dispatchUpgradeLocked(ctx context.Context, c *Conn, up *store.Upgr
 		return nil
 	}
 	up.Status, up.SentAt = store.UpgradeSent, now
-	go h.awaitUpgradeResult(c, up, wait)
+	go h.awaitUpgradeAck(up, wait)
 	return nil
 }
 
@@ -163,30 +166,72 @@ func downloadURL(c *Conn, rawToken string) string {
 	return scheme + "://" + c.host + "/download/upgrade/" + rawToken
 }
 
-// awaitUpgradeResult waits for upgrade_result. No reply leaves the upgrade sent
-// until hello reconciliation or the sweeper.
-func (h *Hub) awaitUpgradeResult(c *Conn, up *store.Upgrade, wait func() (Envelope, error)) {
+// awaitUpgradeAck waits for the immediate cmd_result. No reply within
+// ReplyTimeout fails the task. A later accept or progress is left alone.
+func (h *Hub) awaitUpgradeAck(up *store.Upgrade, wait func() (Envelope, error)) {
 	reply, err := wait()
 	if err != nil {
-		slog.Debug("no upgrade_result reply", "upgrade_id", up.ID, "err", err)
+		h.failUpgradeIfSent(up, "ack", "client did not acknowledge upgrade")
 		return
 	}
-	if replyErrorCode(reply) == "unknown_type" {
-		h.failUpgrade(up, "rejected", "client does not recognize upgrade")
-		return
+	if err := h.applyUpgradeAck(context.Background(), up, reply); err != nil && !errors.Is(err, store.ErrNotFound) {
+		slog.Error("apply upgrade ack failed", "upgrade_id", up.ID, "err", err)
 	}
-	var result UpgradeResult
-	if err := json.Unmarshal(reply.Data, &result); err != nil {
-		slog.Debug("malformed upgrade_result", "upgrade_id", up.ID, "err", err)
-		return
+}
+
+func (h *Hub) applyUpgradeAck(ctx context.Context, up *store.Upgrade, reply Envelope) error {
+	if msg, reject := upgradeReject(reply, up.ID); reject {
+		return h.finishUpgrade(ctx, up, store.UpgradeFailed, "rejected", msg, false)
 	}
-	if result.UpgradeID != "" && result.UpgradeID != up.ID {
-		slog.Debug("upgrade_result id mismatch", "upgrade_id", up.ID, "got", result.UpgradeID)
-		return
+	if err := h.st.MarkUpgradeAccepted(ctx, up.ID, h.now()); err != nil {
+		return fmt.Errorf("mark accepted: %w", err)
 	}
-	if err := h.applyUpgradeResult(context.Background(), up, result); err != nil && !errors.Is(err, store.ErrNotFound) {
-		slog.Error("apply upgrade result failed", "upgrade_id", up.ID, "err", err)
+	h.logUpgrade(ctx, up, "upgrade_result", store.UpgradeAccepted, "accepted", "", true)
+	return nil
+}
+
+func upgradeReject(reply Envelope, id string) (string, bool) {
+	if reply.Type == "error" || isUnknownUpgrade(replyErrorCode(reply)) {
+		return "client does not recognize upgrade", true
 	}
+	var ack upgradeAck
+	if json.Unmarshal(reply.Data, &ack) != nil {
+		return "malformed upgrade reply", true
+	}
+	if isUnknownUpgrade(ackCode(ack.Error)) {
+		return "client does not recognize upgrade", true
+	}
+	if !ack.OK {
+		return rejectMessage(ack.Error), true
+	}
+	if ack.Result == nil || ack.Result.State != "accepted" {
+		return "upgrade was not accepted", true
+	}
+	if ack.Result.UpgradeID != "" && ack.Result.UpgradeID != id {
+		return "upgrade id mismatch", true
+	}
+	return "", false
+}
+
+func rejectMessage(err *ErrorObj) string {
+	if err == nil {
+		return ""
+	}
+	if err.Message != "" {
+		return err.Message
+	}
+	return err.Code
+}
+
+func ackCode(err *ErrorObj) string {
+	if err == nil {
+		return ""
+	}
+	return err.Code
+}
+
+func isUnknownUpgrade(code string) bool {
+	return code == "unknown_type" || code == "unknown_command"
 }
 
 // maybeDispatchUpgrade delivers a queued upgrade after sync_result ok.
@@ -217,85 +262,6 @@ func (h *Hub) maybeDispatchUpgrade(c *Conn) {
 	}
 }
 
-// applyUpgradeResult records acceptance or failure. ok means the client is
-// restarting; success is confirmed later by hello.last_upgrade.
-func (h *Hub) applyUpgradeResult(ctx context.Context, up *store.Upgrade, result UpgradeResult) error {
-	now := h.now()
-	if result.OK {
-		stage := result.Stage
-		if stage == "" {
-			stage = "restarting"
-		}
-		if err := h.st.MarkUpgradeRestarting(ctx, up.ID, stage, now); err != nil {
-			return fmt.Errorf("mark restarting: %w", err)
-		}
-		h.logUpgrade(ctx, up, "upgrade_result", store.UpgradeRestarting, stage, "", true)
-		return nil
-	}
-	stage, msg := failedUpgrade(result)
-	return h.finishUpgrade(ctx, up, store.UpgradeFailed, stage, msg, false)
-}
-
-func failedUpgrade(result UpgradeResult) (string, string) {
-	stage := result.Stage
-	if stage == "" {
-		stage = "failed"
-	}
-	if result.Error == nil {
-		return stage, ""
-	}
-	if result.Error.Code == "download_rolled_back" {
-		stage = "rolled_back"
-	}
-	return stage, result.Error.Message
-}
-
-// handleUpgradeEvent notes a shutdown caused by an upgrade. Events are not
-// answered (protocol.md 7.3) and do not by themselves mark success.
-func (h *Hub) handleUpgradeEvent(c *Conn, env Envelope) {
-	var ev struct {
-		Event  string `json:"event"`
-		Reason string `json:"reason"`
-	}
-	if json.Unmarshal(env.Data, &ev) != nil || ev.Event != "shutdown" || ev.Reason != "upgrade" {
-		return
-	}
-	ctx := context.Background()
-	up, err := h.st.ActiveUpgrade(ctx, c.clientID)
-	if err != nil || up == nil || up.ClientID != c.clientID || up.Status != store.UpgradeSent {
-		return
-	}
-	if err := h.st.MarkUpgradeRestarting(ctx, up.ID, "restarting", h.now()); err != nil && !errors.Is(err, store.ErrNotFound) {
-		slog.Error("mark restarting from shutdown failed", "upgrade_id", up.ID, "err", err)
-	}
-}
-
-// reconcileUpgrade confirms or rolls back an in-progress upgrade from hello.
-// Returns true when the row changed.
-func (h *Hub) reconcileUpgrade(ctx context.Context, c *Conn, lastUp *LastUpgrade) (bool, error) {
-	if lastUp == nil || lastUp.UpgradeID == "" {
-		return false, nil
-	}
-	up, err := h.st.UpgradeByID(ctx, lastUp.UpgradeID)
-	if err != nil || up == nil || up.ClientID != c.clientID || !upgradeInProgress(up.Status) {
-		return false, nil
-	}
-	if lastUp.FromVersion != up.FromVersion || lastUp.ToVersion != up.ToVersion {
-		return false, nil
-	}
-	if c.hello.AgentVersion == up.ToVersion {
-		return true, h.finishUpgrade(ctx, up, store.UpgradeSucceeded, "complete", "", true)
-	}
-	if c.hello.AgentVersion == up.FromVersion {
-		return true, h.finishUpgrade(ctx, up, store.UpgradeFailed, "rolled_back", "client rebooted to original version", false)
-	}
-	return false, nil
-}
-
-func upgradeInProgress(status string) bool {
-	return status == store.UpgradeQueued || status == store.UpgradeSent || status == store.UpgradeRestarting
-}
-
 func (h *Hub) finishUpgrade(ctx context.Context, up *store.Upgrade, status, stage, errMsg string, ok bool) error {
 	if err := h.st.FinishUpgrade(ctx, up.ID, status, stage, errMsg, h.now()); err != nil {
 		return fmt.Errorf("finish upgrade: %w", err)
@@ -324,11 +290,8 @@ func (h *Hub) packageArch(ctx context.Context, id int64) string {
 	return pkg.Arch
 }
 
-func (h *Hub) rejectIfNotForced(ctx context.Context, c *Conn, up *store.Upgrade, pkg *store.UpgradePackage) error {
-	if up.Forced {
-		return nil
-	}
-	err := checkUpgradeTarget(c.hello.Arch, c.hello.Capabilities, c.hello.AgentVersion, pkg)
+func (h *Hub) rejectUpgradeTarget(ctx context.Context, c *Conn, up *store.Upgrade, pkg *store.UpgradePackage) error {
+	err := checkUpgradeTarget(c.hello.Arch, c.hello.Capabilities, c.hello.AgentVersion, pkg, up.Forced)
 	if err == nil {
 		return nil
 	}
@@ -338,11 +301,17 @@ func (h *Hub) rejectIfNotForced(ctx context.Context, c *Conn, up *store.Upgrade,
 	return err
 }
 
-func (h *Hub) failUpgrade(up *store.Upgrade, stage, msg string) {
-	err := h.finishUpgrade(context.Background(), up, store.UpgradeFailed, stage, msg, false)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		slog.Error("finish upgrade failed", "upgrade_id", up.ID, "err", err)
+func (h *Hub) failUpgradeIfSent(up *store.Upgrade, stage, msg string) {
+	ctx := context.Background()
+	err := h.st.FailUpgradeIfSent(ctx, up.ID, stage, msg, h.now())
+	if errors.Is(err, store.ErrNotFound) {
+		return
 	}
+	if err != nil {
+		slog.Error("finish upgrade failed", "upgrade_id", up.ID, "err", err)
+		return
+	}
+	h.logUpgrade(ctx, up, "upgrade_result", store.UpgradeFailed, stage, msg, false)
 }
 
 func replyErrorCode(reply Envelope) string {
@@ -359,14 +328,14 @@ func replyErrorCode(reply Envelope) string {
 	return body.Code
 }
 
-func checkUpgradeTarget(arch string, caps json.RawMessage, version string, pkg *store.UpgradePackage) error {
+func checkUpgradeTarget(arch string, caps json.RawMessage, version string, pkg *store.UpgradePackage, force bool) error {
 	if !supportsUpgrade(arch, caps) {
 		return ErrUpgradeUnsupported
 	}
 	if pkg.Arch != arch {
 		return fmt.Errorf("%w: client has %q, package has %q", ErrArchMismatch, arch, pkg.Arch)
 	}
-	if pkg.Version == version {
+	if !force && pkg.Version == version {
 		return fmt.Errorf("%w: client is already on %s", ErrSameVersion, pkg.Version)
 	}
 	return nil
@@ -380,7 +349,7 @@ func supportsUpgrade(arch string, caps json.RawMessage) bool {
 	return on != nil && *on
 }
 
-// ExpireStaleUpgrades marks sent or restarting upgrades with no result as unknown.
+// ExpireStaleUpgrades marks upgrades with no recent activity as unknown.
 func (h *Hub) ExpireStaleUpgrades(ctx context.Context) ([]store.Upgrade, error) {
 	now := h.now()
 	return h.st.ExpireStaleUpgrades(ctx, now.Add(-upgradeStaleAfter), now)

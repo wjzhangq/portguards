@@ -20,11 +20,20 @@ const maxUpgradeDownloads = 3
 const (
 	UpgradeQueued     = "queued"
 	UpgradeSent       = "sent"
+	UpgradeAccepted   = "accepted"
 	UpgradeRestarting = "restarting"
 	UpgradeSucceeded  = "succeeded"
 	UpgradeFailed     = "failed"
 	UpgradeUnknown    = "unknown"
 	UpgradeCanceled   = "canceled"
+)
+
+// Status lists interpolated into SQL. They are fixed tokens, not user input.
+const (
+	upgradeActiveList = `'queued', 'sent', 'accepted', 'restarting'`
+	upgradeFinishList = `'queued', 'sent', 'accepted', 'restarting', 'unknown'`
+	upgradeStageList  = `'sent', 'accepted', 'restarting'`
+	upgradeAckList    = `'queued', 'sent'`
 )
 
 // UpgradePackage represents an uploaded upgrade package.
@@ -145,7 +154,7 @@ func (s *Store) UpgradeByID(ctx context.Context, id string) (*Upgrade, error) {
 // ActiveUpgrade returns the currently active upgrade for a client (if any).
 func (s *Store) ActiveUpgrade(ctx context.Context, clientID string) (*Upgrade, error) {
 	return scanUpgrade(s.DB.QueryRowContext(ctx, `SELECT `+upgradeCols+`
-		FROM upgrades WHERE client_id=? AND status IN ('queued', 'sent', 'restarting')`, clientID))
+		FROM upgrades WHERE client_id=? AND status IN (`+upgradeActiveList+`)`, clientID))
 }
 
 // ListUpgrades returns upgrades matching the filter.
@@ -178,10 +187,10 @@ func (s *Store) ListUpgrades(ctx context.Context, filter UpgradeFilter) ([]Upgra
 	return scanUpgrades(rows)
 }
 
-// FinishUpgrade updates an upgrade to a terminal or intermediate status.
-// Only updates if current status is still in-progress (queued/sent/restarting).
+// FinishUpgrade moves an in-progress or unknown upgrade to a terminal status.
+// A late event can close a task the sweeper already marked unknown.
+// Canceled, failed, and succeeded rows are left as they are.
 // Returns ErrNotFound if no row was updated.
-// status must be terminal (succeeded, failed, unknown).
 func (s *Store) FinishUpgrade(ctx context.Context, id, status, stage, errMsg string, now time.Time) error {
 	switch status {
 	case UpgradeSucceeded, UpgradeFailed, UpgradeUnknown:
@@ -189,7 +198,7 @@ func (s *Store) FinishUpgrade(ctx context.Context, id, status, stage, errMsg str
 		return fmt.Errorf("finish upgrade %s: invalid terminal status %q", id, status)
 	}
 	res, err := s.DB.ExecContext(ctx, `UPDATE upgrades SET status=?, stage=?, error=?, finished_at=?
-		WHERE id=? AND status IN ('queued', 'sent', 'restarting')`, status, stage, errMsg, now.Unix(), id)
+		WHERE id=? AND status IN (`+upgradeFinishList+`)`, status, stage, errMsg, now.Unix(), id)
 	return affected(res, err)
 }
 
@@ -200,27 +209,50 @@ func (s *Store) MarkUpgradeSent(ctx context.Context, id string, now time.Time) e
 	return affected(res, err)
 }
 
+// MarkUpgradeAccepted records that the client accepted the command.
+// sent_at is refreshed so the stale window starts at acceptance.
+func (s *Store) MarkUpgradeAccepted(ctx context.Context, id string, now time.Time) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE upgrades SET status=?, stage=?, sent_at=?
+		WHERE id=? AND status IN (`+upgradeAckList+`)`, UpgradeAccepted, "accepted", now.Unix(), id)
+	return affected(res, err)
+}
+
 // UpdateUpgradeStage records the stage reported by the client for an
 // in-progress upgrade without finishing it.
 func (s *Store) UpdateUpgradeStage(ctx context.Context, id, stage string) error {
 	res, err := s.DB.ExecContext(ctx, `UPDATE upgrades SET stage=?
-		WHERE id=? AND status IN ('queued', 'sent', 'restarting')`, stage, id)
+		WHERE id=? AND status IN (`+upgradeStageList+`)`, stage, id)
 	return affected(res, err)
 }
 
-// MarkUpgradeRestarting marks an upgrade as restarting after the client
-// accepted it. sent_at is kept if already set.
+// TouchUpgrade slides the activity clock used by the stale sweeper.
+func (s *Store) TouchUpgrade(ctx context.Context, id string, now time.Time) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE upgrades SET sent_at=?
+		WHERE id=? AND status IN (`+upgradeStageList+`)`, now.Unix(), id)
+	return affected(res, err)
+}
+
+// MarkUpgradeRestarting marks an upgrade as restarting after shutdown.
+// sent_at is kept if already set.
 func (s *Store) MarkUpgradeRestarting(ctx context.Context, id, stage string, now time.Time) error {
 	res, err := s.DB.ExecContext(ctx, `UPDATE upgrades SET status=?, stage=?, sent_at=COALESCE(sent_at, ?)
-		WHERE id=? AND status IN ('queued', 'sent')`, UpgradeRestarting, stage, now.Unix(), id)
+		WHERE id=? AND status IN ('queued', 'sent', 'accepted')`, UpgradeRestarting, stage, now.Unix(), id)
 	return affected(res, err)
 }
 
-// ExpireStaleUpgrades marks sent/restarting upgrades whose sent_at is before
-// the cutoff as unknown and returns them.
+// FailUpgradeIfSent marks a still-unacknowledged upgrade as failed.
+// A later accept or progress leaves the row alone.
+func (s *Store) FailUpgradeIfSent(ctx context.Context, id, stage, errMsg string, now time.Time) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE upgrades SET status=?, stage=?, error=?, finished_at=?
+		WHERE id=? AND status=?`, UpgradeFailed, stage, errMsg, now.Unix(), id, UpgradeSent)
+	return affected(res, err)
+}
+
+// ExpireStaleUpgrades marks sent, accepted, or restarting upgrades whose
+// sent_at is before the cutoff as unknown and returns them.
 func (s *Store) ExpireStaleUpgrades(ctx context.Context, before, now time.Time) ([]Upgrade, error) {
 	rows, err := s.DB.QueryContext(ctx, `UPDATE upgrades SET status=?, error='no result from client', finished_at=?
-		WHERE status IN ('sent', 'restarting') AND sent_at < ?
+		WHERE status IN (`+upgradeStageList+`) AND sent_at < ?
 		RETURNING `+upgradeCols,
 		UpgradeUnknown, now.Unix(), before.Unix())
 	if err != nil {

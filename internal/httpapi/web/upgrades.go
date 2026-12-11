@@ -1,8 +1,7 @@
 package web
 
 import (
-	"archive/tar"
-	"compress/gzip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -138,8 +137,8 @@ func (s *Server) uploadPackage(w http.ResponseWriter, r *http.Request, rc *reqCt
 		return err
 	}
 	defer os.Remove(up.tmp)
-	if err := validateUpgradeArchive(up.tmp); err != nil {
-		return badRequest("升级包必须是包含 portguard 和 pgctl 的 tar.gz")
+	if err := validateUpgradeELF(up.tmp); err != nil {
+		return badRequest("不是 portguard 可执行文件")
 	}
 	dst, err := s.packagePath(up.sha)
 	if err != nil {
@@ -262,37 +261,15 @@ func checkPackageMeta(up packageUpload) error {
 	}
 }
 
-func validateUpgradeArchive(name string) error {
+func validateUpgradeELF(name string) error {
 	f, err := os.Open(name)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return err
-	}
-	defer gz.Close()
-	tr := tar.NewReader(gz)
-	found := map[string]bool{}
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		name := strings.TrimPrefix(path.Clean("/"+hdr.Name), "/")
-		if strings.Contains(name, "/") {
-			continue
-		}
-		if (name == "portguard" || name == "pgctl") && (hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeRegA) {
-			found[name] = true
-		}
-	}
-	if !found["portguard"] || !found["pgctl"] {
-		return errors.New("missing binaries")
+	var magic [4]byte
+	if _, err := io.ReadFull(f, magic[:]); err != nil || !bytes.HasPrefix(magic[:], elfMagic) {
+		return errors.New("not an elf")
 	}
 	return nil
 }
@@ -306,7 +283,7 @@ func safeAttachmentName(name string) string {
 		return r
 	}, name)
 	if name == "" || name == "." || name == ".." {
-		return "upgrade.tar.gz"
+		return "portguard"
 	}
 	return name
 }
@@ -375,12 +352,13 @@ func (s *Server) upgradeClient(w http.ResponseWriter, r *http.Request, rc *reqCt
 type batchUpgradeRequest struct {
 	ClientIDs []string `json:"client_ids"`
 	Version   string   `json:"version"`
-	Arch      string   `json:"arch"`
+	Arch      string   `json:"arch"` // ignored; each client uses its reported arch
 	Force     bool     `json:"force"`
 }
 
 // batchUpgrade initiates upgrades for multiple clients.
-// Force uses the administrator-chosen arch for every client.
+// Each client uses its own reported arch. Force only allows reinstalling
+// the version that client is already running.
 func (s *Server) batchUpgrade(w http.ResponseWriter, r *http.Request, rc *reqCtx) error {
 	var req batchUpgradeRequest
 	if err := readJSON(r, &req); err != nil {
@@ -388,9 +366,6 @@ func (s *Server) batchUpgrade(w http.ResponseWriter, r *http.Request, rc *reqCtx
 	}
 	if len(req.ClientIDs) > maxBatchClients {
 		return badRequest("客户端数量超过 500")
-	}
-	if req.Force && req.Arch != "amd64" && req.Arch != "arm64" {
-		return badRequest("arch 必须是 amd64 或 arm64")
 	}
 	writeJSON(w, http.StatusOK, s.runBatch(r.Context(), req, rc.User.Itcode))
 	return nil
@@ -420,12 +395,9 @@ func (s *Server) upgradeClientBatch(ctx context.Context, cid string, req batchUp
 }
 
 func (s *Server) packageForBatch(ctx context.Context, cid string, req batchUpgradeRequest, cached **store.UpgradePackage) (*store.UpgradePackage, string) {
-	arch := req.Arch
-	if !req.Force {
-		arch = s.Hub.ClientArch(cid)
-		if arch == "" {
-			return nil, "客户端离线或未报告架构"
-		}
+	arch := s.Hub.ClientArch(cid)
+	if arch == "" {
+		return nil, "客户端离线或未报告架构"
 	}
 	if *cached != nil && (*cached).Version == req.Version && (*cached).Arch == arch {
 		return *cached, ""

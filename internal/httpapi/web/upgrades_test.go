@@ -1,9 +1,7 @@
 package web
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -20,7 +18,7 @@ import (
 func TestUpgradePackagesAndDownload(t *testing.T) {
 	e := newEnv(t)
 	adm := e.login("admin")
-	body := tarGz(t, map[string]string{"portguard": "bin-a", "pgctl": "bin-b"})
+	body := elfBytes()
 
 	code, raw := postPackage(t, adm, "1.2.3", "amd64", `evil".tar.gz`, body)
 	if code != http.StatusCreated {
@@ -126,35 +124,40 @@ func TestForceUpgradeWithoutReportedArch(t *testing.T) {
 	}, &missed); code != http.StatusOK || len(missed) != 1 || missed[0].Error == nil || *missed[0].Error != "客户端离线或未报告架构" {
 		t.Fatalf("unforced: %d %s %+v", code, raw, missed)
 	}
-	if code, raw := adm.do("POST", "/api/web/upgrades/batch", map[string]any{
-		"client_ids": []string{row.ID}, "version": "2.0.0", "force": true,
-	}, nil); code != http.StatusBadRequest || !bytes.Contains([]byte(raw), []byte("amd64")) {
-		t.Fatalf("force without arch: %d %s", code, raw)
-	}
-	if code, raw := adm.do("POST", "/api/web/upgrades/batch", map[string]any{
-		"client_ids": []string{row.ID}, "version": "2.0.0", "force": true, "arch": "x86",
-	}, nil); code != http.StatusBadRequest {
-		t.Fatalf("force x86 label: %d %s", code, raw)
-	}
 	var forced []BatchUpgradeResult
 	if code, raw := adm.do("POST", "/api/web/upgrades/batch", map[string]any{
 		"client_ids": []string{row.ID}, "version": "2.0.0", "force": true, "arch": "amd64",
-	}, &forced); code != http.StatusOK || len(forced) != 1 || forced[0].UpgradeID == nil || forced[0].Error != nil {
+	}, &forced); code != http.StatusOK || len(forced) != 1 || forced[0].Error == nil || *forced[0].Error != "客户端离线或未报告架构" {
 		t.Fatalf("forced batch: %d %s %+v", code, raw, forced)
-	}
-	stored, err := e.deps.Store.UpgradeByID(t.Context(), *forced[0].UpgradeID)
-	if err != nil || !stored.Forced || stored.ToVersion != "2.0.0" || stored.Status != store.UpgradeQueued {
-		t.Fatalf("stored %+v %v", stored, err)
-	}
-	if code, _ := adm.do("POST", "/api/web/upgrades/"+stored.ID+"/cancel", map[string]any{}, nil); code != http.StatusNoContent {
-		t.Fatalf("cancel: %d", code)
 	}
 	if code, raw := adm.do("POST", "/api/web/clients/"+row.ID+"/upgrade", map[string]any{"package_id": pkg.ID}, nil); code != http.StatusConflict || !bytes.Contains([]byte(raw), []byte("客户端不支持升级")) {
 		t.Fatalf("single unforced: %d %s", code, raw)
 	}
+	if code, raw := adm.do("POST", "/api/web/clients/"+row.ID+"/upgrade", map[string]any{"package_id": pkg.ID, "force": true}, nil); code != http.StatusConflict || !bytes.Contains([]byte(raw), []byte("客户端不支持升级")) {
+		t.Fatalf("single forced: %d %s", code, raw)
+	}
+}
+
+func TestForceUpgradeReinstallsSameVersion(t *testing.T) {
+	e := newEnv(t)
+	adm := e.login("admin")
+	pkg := &store.UpgradePackage{Version: "2.0.0", Arch: "amd64", SHA256: "reinstall", Size: 8, Filename: "p", UploadedBy: "admin"}
+	if err := e.deps.Store.CreatePackage(t.Context(), pkg); err != nil {
+		t.Fatal(err)
+	}
+	row := &store.Client{
+		MAC: "aa:bb:cc:dd:ee:21", ClientIP: "10.1.0.21", Approval: store.ApprovalApproved,
+		AgentVersion: "2.0.0", Arch: "amd64", Capabilities: []byte(`{"upgrade":true}`), Policy: []byte(`{}`),
+	}
+	if err := e.deps.Store.CreateClient(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	if code, raw := adm.do("POST", "/api/web/clients/"+row.ID+"/upgrade", map[string]any{"package_id": pkg.ID}, nil); code != http.StatusBadRequest || !bytes.Contains([]byte(raw), []byte("已是目标版本")) {
+		t.Fatalf("same version: %d %s", code, raw)
+	}
 	var up UpgradeInfo
 	if code, raw := adm.do("POST", "/api/web/clients/"+row.ID+"/upgrade", map[string]any{"package_id": pkg.ID, "force": true}, &up); code != http.StatusCreated || !up.Forced || up.Status != store.UpgradeQueued {
-		t.Fatalf("single forced: %d %s %+v", code, raw, up)
+		t.Fatalf("reinstall: %d %s %+v", code, raw, up)
 	}
 }
 
@@ -210,26 +213,6 @@ func postPackage(t *testing.T, c *client, version, arch, filename string, body [
 	return resp.StatusCode, string(raw)
 }
 
-func tarGz(t *testing.T, files map[string]string) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	for name, body := range files {
-		b := []byte(body)
-		hdr := &tar.Header{Name: name, Mode: 0o755, Size: int64(len(b))}
-		if err := tw.WriteHeader(hdr); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write(b); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
+func elfBytes() []byte {
+	return []byte{0x7f, 'E', 'L', 'F', 2, 1, 1, 0}
 }

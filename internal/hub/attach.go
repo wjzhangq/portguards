@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/wjzhangq/portguards/internal/audit"
@@ -158,9 +157,6 @@ func (h *Hub) attach(c *Conn) (*phase, error) {
 	row.AppliedRevision = hl.Revision
 	if err := h.st.UpdateClient(ctx, row); err != nil {
 		return nil, err
-	}
-	if _, err := h.reconcileUpgrade(ctx, c, hl.LastUpgrade); err != nil {
-		slog.Error("reconcile upgrade from hello failed", "client_id", c.clientID, "err", err)
 	}
 	c.admitted.Store(true)
 	_, err = c.send("welcome", c.helloID, Welcome{Protocol: ProtocolVersion, ClientID: row.ID, AckedSeq: row.AckedSeq,
