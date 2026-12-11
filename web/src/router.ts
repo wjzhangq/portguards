@@ -23,6 +23,11 @@ const routes: RouteRecordRaw[] = [
     meta: { admin: true, title: '客户端详情' },
   },
   {
+    path: '/admin/upgrades',
+    component: () => import('./views/admin/Upgrades.vue'),
+    meta: { admin: true, title: '升级' },
+  },
+  {
     path: '/admin/api-tokens',
     component: () => import('./views/admin/ApiTokens.vue'),
     meta: { admin: true, title: 'API Token' },

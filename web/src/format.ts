@@ -9,3 +9,10 @@ export function fmtTime(v?: string | null): string {
 }
 
 export const itcodeRe = /^[A-Za-z0-9._-]{1,64}$/
+
+/** Formats a byte count as B, KiB, or MiB. */
+export function fmtBytes(n: number): string {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`
+  return `${(n / 1024 / 1024).toFixed(1)} MiB`
+}
