@@ -29,6 +29,8 @@ type Deps struct {
 	Self *selfservice.Service
 	// OnUserDeleted revokes the user's self-service applications.
 	OnUserDeleted func(itcode string)
+	// GitHubAPI overrides the release API origin. Empty uses https://api.github.com.
+	GitHubAPI string
 }
 
 type Server struct {
@@ -80,6 +82,7 @@ func (s *Server) routes() {
 	s.route("POST /api/web/clients/{id}/upgrade", admin, s.upgradeClient)
 	s.route("GET /api/web/packages", admin, s.listPackages)
 	s.route("POST /api/web/packages", admin, s.uploadPackage)
+	s.route("POST /api/web/packages/github", admin, s.importGitHubRelease)
 	s.route("DELETE /api/web/packages/{id}", admin, s.deletePackage)
 	s.route("POST /api/web/upgrades/batch", admin, s.batchUpgrade)
 	s.route("GET /api/web/upgrades", admin, s.listUpgrades)

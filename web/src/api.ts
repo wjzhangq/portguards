@@ -35,17 +35,22 @@ export function withQuery(path: string, q?: Query): string {
 }
 
 async function request<T>(method: string, path: string, body?: unknown, quiet401 = false): Promise<T> {
+  const payload = body === undefined ? undefined : JSON.stringify(body)
+  return send<T>(method, path, payload, body !== undefined, quiet401)
+}
+
+/** POST multipart. The browser sets the multipart boundary. */
+export function postForm<T>(path: string, form: FormData): Promise<T> {
+  return send<T>('POST', path, form, false, false)
+}
+
+async function send<T>(method: string, path: string, body: BodyInit | undefined, json: boolean, quiet401: boolean): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (json) headers['Content-Type'] = 'application/json'
   if (method !== 'GET' && method !== 'HEAD' && csrfToken) headers['X-CSRF-Token'] = csrfToken
   let res: Response
   try {
-    res = await fetch('/api/web' + path, {
-      method,
-      headers,
-      credentials: 'same-origin',
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
+    res = await fetch('/api/web' + path, { method, headers, credentials: 'same-origin', body })
   } catch {
     throw new ApiError(0, 'network', '网络错误，请检查连接')
   }

@@ -7,6 +7,8 @@ import { fmtTime } from '@/format'
 import type { ClientView, Interface } from '@/types'
 import { approvalText, approvalType, syncText, syncType } from './labels'
 import { changeApproval, type ApprovalAction } from './approval'
+import { clientSupportsUpgrade } from './upgrade'
+import UpgradeDialog from './UpgradeDialog.vue'
 import PortTable from './PortTable.vue'
 import PolicyEditor from './PolicyEditor.vue'
 import StatsChart from './StatsChart.vue'
@@ -21,6 +23,7 @@ const loading = ref(false)
 const tab = ref('ports')
 const remark = ref('')
 const editingRemark = ref(false)
+const upgradeOpen = ref(false)
 
 const base = () => `/clients/${encodeURIComponent(id.value)}`
 
@@ -84,6 +87,10 @@ function act(action: ApprovalAction) {
 }
 
 const approved = computed(() => client.value?.approval === 'approved')
+const canUpgrade = computed(() => {
+  const c = client.value
+  return !!c && c.approval === 'approved' && clientSupportsUpgrade(c.arch, c.capabilities)
+})
 const interfaces = computed(() => {
   const v = client.value?.interfaces
   return Array.isArray(v) ? (v as Interface[]) : []
@@ -120,6 +127,11 @@ onMounted(load)
             <el-button type="danger" plain @click="act('reject')">拒绝</el-button>
           </template>
           <template v-else-if="client.approval === 'approved'">
+            <el-tooltip :disabled="canUpgrade" content="未报告架构或不支持远程升级">
+              <span>
+                <el-button type="primary" :disabled="!canUpgrade" @click="upgradeOpen = true">升级</el-button>
+              </span>
+            </el-tooltip>
             <el-button type="warning" plain @click="act('revoke')">撤销批准</el-button>
             <el-button type="danger" plain @click="act('reject')">拒绝</el-button>
           </template>
@@ -153,6 +165,7 @@ onMounted(load)
         <el-descriptions-item label="审批人">{{ client.approved_by || '-' }}</el-descriptions-item>
         <el-descriptions-item label="审批时间">{{ fmtTime(client.approved_at) }}</el-descriptions-item>
         <el-descriptions-item label="版本">{{ client.agent_version || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="架构">{{ client.arch || '-' }}</el-descriptions-item>
         <el-descriptions-item label="内核">{{ client.kernel || '-' }}</el-descriptions-item>
         <el-descriptions-item label="连接地址">{{ client.remote_addr || '-' }}</el-descriptions-item>
         <el-descriptions-item label="受保护端口">{{ protectedPorts }}</el-descriptions-item>
@@ -204,5 +217,6 @@ onMounted(load)
         </el-tab-pane>
       </el-tabs>
     </el-card>
+    <UpgradeDialog v-model="upgradeOpen" :client="client" @upgraded="load" />
   </div>
 </template>

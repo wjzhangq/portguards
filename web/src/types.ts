@@ -123,6 +123,7 @@ export interface ClientView {
   machine_id: string
   hostname: string
   agent_version: string
+  arch: string
   kernel: string
   interfaces: unknown
   capabilities: unknown
@@ -249,6 +250,52 @@ export interface SshEventsPage {
   total: number
   dropped: number
   events: SshEvent[] | null
+}
+
+export interface UpgradePackage {
+  id: number
+  version: string
+  arch: string
+  sha256: string
+  size: number
+  filename: string
+  uploaded_by: string
+  created_at: string
+}
+
+export type UpgradeStatus = 'queued' | 'sent' | 'restarting' | 'succeeded' | 'failed' | 'unknown' | 'canceled'
+
+export interface UpgradeTask {
+  id: string
+  client_id: string
+  package_id: number
+  from_version: string
+  to_version: string
+  status: UpgradeStatus | string
+  stage: string
+  error: string
+  operator: string
+  created_at: string
+  sent_at?: string | null
+  finished_at?: string | null
+}
+
+export interface BatchUpgradeResult {
+  client_id: string
+  upgrade_id?: string
+  error?: string
+}
+
+export interface GitHubImportItem {
+  arch: string
+  package?: UpgradePackage
+  error?: string
+}
+
+export interface GitHubImport {
+  tag: string
+  version: string
+  results: GitHubImportItem[]
 }
 
 export interface APIToken {

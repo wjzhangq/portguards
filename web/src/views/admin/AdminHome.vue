@@ -7,12 +7,16 @@ import { fmtTime } from '@/format'
 import type { Approval, ClientView } from '@/types'
 import { approvalText, syncText, syncType } from './labels'
 import { changeApproval, type ApprovalAction } from './approval'
+import { clientSupportsUpgrade } from './upgrade'
+import UpgradeDialog from './UpgradeDialog.vue'
 
 const router = useRouter()
 const clients = ref<ClientView[]>([])
 const loading = ref(false)
 const keyword = ref('')
 const tab = ref<Approval>('approved')
+const upgradeOpen = ref(false)
+const upgradeClient = ref<ClientView | null>(null)
 const tabs: Approval[] = ['pending', 'approved', 'rejected']
 let tabChosen = false
 
@@ -54,6 +58,11 @@ function act(c: ClientView, action: ApprovalAction) {
 
 function open(c: ClientView) {
   router.push('/admin/clients/' + encodeURIComponent(c.client_id))
+}
+
+function openUpgrade(c: ClientView) {
+  upgradeClient.value = c
+  upgradeOpen.value = true
 }
 
 function dupNames(c: ClientView): string {
@@ -114,7 +123,12 @@ onMounted(load)
         <el-table-column label="首次连接" width="170">
           <template #default="{ row }: { row: ClientView }">{{ fmtTime(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column label="版本" width="100" prop="agent_version" />
+        <el-table-column label="版本" width="120">
+          <template #default="{ row }: { row: ClientView }">
+            <div>{{ row.agent_version || '-' }}</div>
+            <div class="pg-mono pg-muted" style="font-size: 12px">{{ row.arch || '-' }}</div>
+          </template>
+        </el-table-column>
         <el-table-column label="最后在线" width="170">
           <template #default="{ row }: { row: ClientView }">{{ fmtTime(row.last_seen_at) }}</template>
         </el-table-column>
@@ -123,9 +137,25 @@ onMounted(load)
             <span class="pg-muted">{{ row.remark || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column label="操作" width="210" fixed="right">
           <template #default="{ row }: { row: ClientView }">
             <el-button link type="primary" @click="open(row)">详情</el-button>
+            <el-tooltip
+              v-if="row.approval === 'approved'"
+              :disabled="clientSupportsUpgrade(row.arch, row.capabilities)"
+              content="未报告架构或不支持远程升级"
+            >
+              <span>
+                <el-button
+                  link
+                  type="primary"
+                  :disabled="!clientSupportsUpgrade(row.arch, row.capabilities)"
+                  @click="openUpgrade(row)"
+                >
+                  升级
+                </el-button>
+              </span>
+            </el-tooltip>
             <template v-if="row.approval === 'pending'">
               <el-button link type="success" @click="act(row, 'approve')">批准</el-button>
               <el-button link type="danger" @click="act(row, 'reject')">拒绝</el-button>
@@ -137,6 +167,7 @@ onMounted(load)
         </el-table-column>
       </el-table>
     </el-card>
+    <UpgradeDialog v-model="upgradeOpen" :client="upgradeClient" />
   </div>
 </template>
 
