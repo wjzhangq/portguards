@@ -127,9 +127,9 @@ onMounted(load)
             <el-button type="danger" plain @click="act('reject')">拒绝</el-button>
           </template>
           <template v-else-if="client.approval === 'approved'">
-            <el-tooltip :disabled="canUpgrade" content="未报告架构或不支持远程升级">
+            <el-tooltip :disabled="canUpgrade" content="未报告架构或不支持远程升级，可在对话框里强制指定架构">
               <span>
-                <el-button type="primary" :disabled="!canUpgrade" @click="upgradeOpen = true">升级</el-button>
+                <el-button type="primary" @click="upgradeOpen = true">升级</el-button>
               </span>
             </el-tooltip>
             <el-button type="warning" plain @click="act('revoke')">撤销批准</el-button>

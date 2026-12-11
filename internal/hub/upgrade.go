@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/wjzhangq/portguards/internal/audit"
@@ -29,6 +30,16 @@ var (
 // Upgrade queues an upgrade for an approved client. A ready session receives
 // it immediately; an offline client receives it after the next successful sync.
 func (h *Hub) Upgrade(ctx context.Context, clientID string, packageID int64, operator string) (*store.Upgrade, error) {
+	return h.upgrade(ctx, clientID, packageID, operator, false)
+}
+
+// ForceUpgrade queues an upgrade even when the client has not reported arch,
+// version, or capabilities.upgrade. The package arch is sent as chosen.
+func (h *Hub) ForceUpgrade(ctx context.Context, clientID string, packageID int64, operator string) (*store.Upgrade, error) {
+	return h.upgrade(ctx, clientID, packageID, operator, true)
+}
+
+func (h *Hub) upgrade(ctx context.Context, clientID string, packageID int64, operator string, force bool) (*store.Upgrade, error) {
 	pkg, err := h.st.PackageByID(ctx, packageID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, ErrPackageNotFound
@@ -41,10 +52,10 @@ func (h *Hub) Upgrade(ctx context.Context, clientID string, packageID int64, ope
 		return nil, err
 	}
 	defer unlock()
-	return h.upgradeLocked(ctx, clientID, pkg, operator)
+	return h.upgradeLocked(ctx, clientID, pkg, operator, force)
 }
 
-func (h *Hub) upgradeLocked(ctx context.Context, clientID string, pkg *store.UpgradePackage, operator string) (*store.Upgrade, error) {
+func (h *Hub) upgradeLocked(ctx context.Context, clientID string, pkg *store.UpgradePackage, operator string, force bool) (*store.Upgrade, error) {
 	row, err := h.st.ClientByID(ctx, clientID)
 	if err != nil {
 		return nil, err
@@ -57,14 +68,16 @@ func (h *Hub) upgradeLocked(ctx context.Context, clientID string, pkg *store.Upg
 	if c != nil {
 		arch, caps, version = c.hello.Arch, c.hello.Capabilities, c.hello.AgentVersion
 	}
-	if err := checkUpgradeTarget(arch, caps, version, pkg); err != nil {
-		return nil, err
+	if !force {
+		if err := checkUpgradeTarget(arch, caps, version, pkg); err != nil {
+			return nil, err
+		}
 	}
 	now := h.now()
 	up := &store.Upgrade{
 		ID: store.NewUpgradeID(), ClientID: clientID, PackageID: pkg.ID,
 		FromVersion: version, ToVersion: pkg.Version, Status: store.UpgradeQueued,
-		Operator: operator, CreatedAt: now,
+		Operator: operator, Forced: force, CreatedAt: now,
 	}
 	if err := h.st.CreateUpgrade(ctx, up); err != nil {
 		return nil, fmt.Errorf("create upgrade: %w", err)
@@ -114,10 +127,7 @@ func (h *Hub) dispatchUpgradeLocked(ctx context.Context, c *Conn, up *store.Upgr
 	if c == nil || !c.ready.Load() {
 		return nil
 	}
-	if err := checkUpgradeTarget(c.hello.Arch, c.hello.Capabilities, c.hello.AgentVersion, pkg); err != nil {
-		if ferr := h.finishUpgrade(ctx, up, store.UpgradeFailed, "rejected", err.Error(), false); ferr != nil {
-			return ferr
-		}
+	if err := h.rejectIfNotForced(ctx, c, up, pkg); err != nil {
 		return err
 	}
 	expiresAt := h.now().Add(upgradeTokenTTL)
@@ -159,6 +169,10 @@ func (h *Hub) awaitUpgradeResult(c *Conn, up *store.Upgrade, wait func() (Envelo
 	reply, err := wait()
 	if err != nil {
 		slog.Debug("no upgrade_result reply", "upgrade_id", up.ID, "err", err)
+		return
+	}
+	if replyErrorCode(reply) == "unknown_type" {
+		h.failUpgrade(up, "rejected", "client does not recognize upgrade")
 		return
 	}
 	var result UpgradeResult
@@ -294,6 +308,7 @@ func (h *Hub) logUpgrade(ctx context.Context, up *store.Upgrade, action, status,
 	detail := map[string]string{
 		"upgrade_id": up.ID, "from_version": up.FromVersion, "to_version": up.ToVersion,
 		"arch": h.packageArch(ctx, up.PackageID), "status": status, "stage": stage,
+		"force": strconv.FormatBool(up.Forced),
 	}
 	if errMsg != "" {
 		detail["error"] = errMsg
@@ -307,6 +322,41 @@ func (h *Hub) packageArch(ctx context.Context, id int64) string {
 		return ""
 	}
 	return pkg.Arch
+}
+
+func (h *Hub) rejectIfNotForced(ctx context.Context, c *Conn, up *store.Upgrade, pkg *store.UpgradePackage) error {
+	if up.Forced {
+		return nil
+	}
+	err := checkUpgradeTarget(c.hello.Arch, c.hello.Capabilities, c.hello.AgentVersion, pkg)
+	if err == nil {
+		return nil
+	}
+	if ferr := h.finishUpgrade(ctx, up, store.UpgradeFailed, "rejected", err.Error(), false); ferr != nil {
+		return ferr
+	}
+	return err
+}
+
+func (h *Hub) failUpgrade(up *store.Upgrade, stage, msg string) {
+	err := h.finishUpgrade(context.Background(), up, store.UpgradeFailed, stage, msg, false)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		slog.Error("finish upgrade failed", "upgrade_id", up.ID, "err", err)
+	}
+}
+
+func replyErrorCode(reply Envelope) string {
+	var body struct {
+		Code  string    `json:"code"`
+		Error *ErrorObj `json:"error"`
+	}
+	if json.Unmarshal(reply.Data, &body) != nil {
+		return ""
+	}
+	if body.Error != nil && body.Error.Code != "" {
+		return body.Error.Code
+	}
+	return body.Code
 }
 
 func checkUpgradeTarget(arch string, caps json.RawMessage, version string, pkg *store.UpgradePackage) error {

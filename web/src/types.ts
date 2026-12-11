@@ -275,6 +275,7 @@ export interface UpgradeTask {
   stage: string
   error: string
   operator: string
+  forced: boolean
   created_at: string
   sent_at?: string | null
   finished_at?: string | null

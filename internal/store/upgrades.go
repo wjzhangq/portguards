@@ -50,10 +50,13 @@ type Upgrade struct {
 	Stage       string    `json:"stage"`
 	Error       string    `json:"error"`
 	Operator    string    `json:"operator"`
+	Forced      bool      `json:"forced"`
 	CreatedAt   time.Time `json:"created_at"`
 	SentAt      time.Time `json:"sent_at"`
 	FinishedAt  time.Time `json:"finished_at"`
 }
+
+const upgradeCols = `id, client_id, package_id, from_version, to_version, status, stage, error, operator, created_at, sent_at, finished_at, forced`
 
 // CreatePackage stores a new upgrade package.
 func (s *Store) CreatePackage(ctx context.Context, pkg *UpgradePackage) error {
@@ -125,9 +128,9 @@ func (s *Store) CreateUpgrade(ctx context.Context, up *Upgrade) error {
 	if up.CreatedAt.IsZero() {
 		up.CreatedAt = time.Now().Truncate(time.Second)
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO upgrades (id, client_id, package_id, from_version, to_version, status, stage, error, operator, created_at, sent_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		up.ID, up.ClientID, up.PackageID, up.FromVersion, up.ToVersion, up.Status, up.Stage, up.Error, up.Operator, up.CreatedAt.Unix(), nt(up.SentAt))
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO upgrades (id, client_id, package_id, from_version, to_version, status, stage, error, operator, created_at, sent_at, forced)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		up.ID, up.ClientID, up.PackageID, up.FromVersion, up.ToVersion, up.Status, up.Stage, up.Error, up.Operator, up.CreatedAt.Unix(), nt(up.SentAt), b2i(up.Forced))
 	if err != nil {
 		return mapErr(err)
 	}
@@ -136,15 +139,12 @@ func (s *Store) CreateUpgrade(ctx context.Context, up *Upgrade) error {
 
 // UpgradeByID returns the upgrade with the given ID.
 func (s *Store) UpgradeByID(ctx context.Context, id string) (*Upgrade, error) {
-	return scanUpgrade(s.DB.QueryRowContext(ctx, `SELECT id, client_id, package_id, from_version, to_version,
-		status, stage, error, operator, created_at, sent_at, finished_at
-		FROM upgrades WHERE id=?`, id))
+	return scanUpgrade(s.DB.QueryRowContext(ctx, `SELECT `+upgradeCols+` FROM upgrades WHERE id=?`, id))
 }
 
 // ActiveUpgrade returns the currently active upgrade for a client (if any).
 func (s *Store) ActiveUpgrade(ctx context.Context, clientID string) (*Upgrade, error) {
-	return scanUpgrade(s.DB.QueryRowContext(ctx, `SELECT id, client_id, package_id, from_version, to_version,
-		status, stage, error, operator, created_at, sent_at, finished_at
+	return scanUpgrade(s.DB.QueryRowContext(ctx, `SELECT `+upgradeCols+`
 		FROM upgrades WHERE client_id=? AND status IN ('queued', 'sent', 'restarting')`, clientID))
 }
 
@@ -164,9 +164,7 @@ func (s *Store) ListUpgrades(ctx context.Context, filter UpgradeFilter) ([]Upgra
 		args = append(args, filter.Status)
 	}
 
-	query := `SELECT id, client_id, package_id, from_version, to_version,
-		status, stage, error, operator, created_at, sent_at, finished_at
-		FROM upgrades`
+	query := `SELECT ` + upgradeCols + ` FROM upgrades`
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
@@ -223,8 +221,7 @@ func (s *Store) MarkUpgradeRestarting(ctx context.Context, id, stage string, now
 func (s *Store) ExpireStaleUpgrades(ctx context.Context, before, now time.Time) ([]Upgrade, error) {
 	rows, err := s.DB.QueryContext(ctx, `UPDATE upgrades SET status=?, error='no result from client', finished_at=?
 		WHERE status IN ('sent', 'restarting') AND sent_at < ?
-		RETURNING id, client_id, package_id, from_version, to_version,
-		status, stage, error, operator, created_at, sent_at, finished_at`,
+		RETURNING `+upgradeCols,
 		UpgradeUnknown, now.Unix(), before.Unix())
 	if err != nil {
 		return nil, fmt.Errorf("expire stale upgrades: %w", err)
@@ -329,11 +326,13 @@ func scanUpgradePackages(rows *sql.Rows) ([]UpgradePackage, error) {
 func scanUpgrade(r scanner) (*Upgrade, error) {
 	var u Upgrade
 	var created, sent, finished sql.NullInt64
+	var forced int
 	if err := r.Scan(&u.ID, &u.ClientID, &u.PackageID, &u.FromVersion, &u.ToVersion,
-		&u.Status, &u.Stage, &u.Error, &u.Operator, &created, &sent, &finished); err != nil {
+		&u.Status, &u.Stage, &u.Error, &u.Operator, &created, &sent, &finished, &forced); err != nil {
 		return nil, mapErr(err)
 	}
 	u.CreatedAt, u.SentAt, u.FinishedAt = tn(created), tn(sent), tn(finished)
+	u.Forced = forced != 0
 	return &u, nil
 }
 

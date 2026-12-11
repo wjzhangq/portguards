@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox, type TableInstance, type UploadFile, type Uplo
 import { api, errMsg, postForm } from '@/api'
 import { fmtBytes, fmtTime } from '@/format'
 import type { BatchUpgradeResult, ClientView, GitHubImport, UpgradePackage, UpgradeTask } from '@/types'
-import { clientSupportsUpgrade, upgradeLabel, upgradeStatusType } from './upgrade'
+import { archLabel, clientSupportsUpgrade, upgradeLabel, upgradeStatusType } from './upgrade'
 
 const maxPackageBytes = 64 * 1024 * 1024
 const route = useRoute()
@@ -20,6 +20,8 @@ const version = ref('')
 const arch = ref<'amd64' | 'arm64'>('amd64')
 const file = ref<File | null>(null)
 const targetVersion = ref('')
+const force = ref(false)
+const forceArch = ref<'amd64' | 'arm64'>('amd64')
 const selected = ref<ClientView[]>([])
 const batchResult = ref<BatchUpgradeResult[]>([])
 const importResult = ref<GitHubImport | null>(null)
@@ -32,12 +34,19 @@ let timer = 0
 const versions = computed(() => [...new Set(packages.value.map((p) => p.version))])
 const approved = computed(() => clients.value.filter((c) => c.approval === 'approved'))
 
+function chosenArch(c: ClientView): string {
+  return force.value ? forceArch.value : c.arch
+}
+
 function hasPackage(c: ClientView): boolean {
-  return packages.value.some((p) => p.version === targetVersion.value && p.arch === c.arch)
+  const arch = chosenArch(c)
+  return packages.value.some((p) => p.version === targetVersion.value && p.arch === arch)
 }
 
 function canSelect(c: ClientView): boolean {
-  return clientSupportsUpgrade(c.arch, c.capabilities) && hasPackage(c) && c.agent_version !== targetVersion.value
+  if (!targetVersion.value || !hasPackage(c)) return false
+  if (force.value) return true
+  return clientSupportsUpgrade(c.arch, c.capabilities) && c.agent_version !== targetVersion.value
 }
 
 function clientName(id: string): string {
@@ -190,13 +199,27 @@ function runUpgrade() {
     return
   }
   const ids = selected.value.map((c) => c.client_id)
+  const label = archLabel(forceArch.value)
+  const prompt = force.value
+    ? `将 ${ids.length} 台客户端强制升级到 ${targetVersion.value}（${label}）？未上报架构的客户端也会收到升级包。客户端不支持升级时不会安装；架构选错会被客户端拒绝。离线客户端会在下次同步成功后开始。`
+    : `将 ${ids.length} 台客户端升级到 ${targetVersion.value}？离线客户端会在下次同步成功后开始。`
   upgrading.value = true
-  ElMessageBox.confirm(`将 ${ids.length} 台客户端升级到 ${targetVersion.value}？离线客户端会在下次同步成功后开始。`, '升级客户端', {
+  ElMessageBox.confirm(prompt, '升级客户端', {
     type: 'warning',
     confirmButtonText: '升级',
     cancelButtonText: '取消',
   })
-    .then(() => api.post<BatchUpgradeResult[]>('/upgrades/batch', { client_ids: ids, version: targetVersion.value }))
+    .then(() => {
+      const body: { client_ids: string[]; version: string; force?: boolean; arch?: string } = {
+        client_ids: ids,
+        version: targetVersion.value,
+      }
+      if (force.value) {
+        body.force = true
+        body.arch = forceArch.value
+      }
+      return api.post<BatchUpgradeResult[]>('/upgrades/batch', body)
+    })
     .then((rows) => {
       batchResult.value = rows ?? []
       const failed = batchResult.value.filter((r) => r.error).length
@@ -221,6 +244,12 @@ function cancelTask(row: UpgradeTask) {
 }
 
 watch(targetVersion, () => {
+  nextTick().then(selectFromQuery)
+})
+
+watch([force, forceArch], () => {
+  tableRef.value?.clearSelection()
+  selected.value = []
   nextTick().then(selectFromQuery)
 })
 
@@ -308,11 +337,19 @@ onUnmounted(() => window.clearInterval(timer))
           <el-select v-model="targetVersion" placeholder="目标版本" clearable style="width: 180px">
             <el-option v-for="v in versions" :key="v" :label="v" :value="v" />
           </el-select>
+          <el-checkbox v-model="force">强制升级</el-checkbox>
+          <el-select v-if="force" v-model="forceArch" style="width: 110px">
+            <el-option label="x86" value="amd64" />
+            <el-option label="arm64" value="arm64" />
+          </el-select>
           <el-button type="primary" :loading="upgrading" :disabled="!selected.length" @click="runUpgrade">
             升级所选（{{ selected.length }}）
           </el-button>
         </div>
       </div>
+      <p v-if="force" class="pg-muted">
+        未上报架构和版本的客户端也会推送，默认架构是 x86。客户端不支持升级时不会安装；架构选错会被客户端拒绝。
+      </p>
       <el-table
         ref="tableRef"
         :data="approved"
@@ -338,11 +375,18 @@ onUnmounted(() => window.clearInterval(timer))
         </el-table-column>
         <el-table-column label="可升级" min-width="180">
           <template #default="{ row }: { row: ClientView }">
-            <span v-if="!clientSupportsUpgrade(row.arch, row.capabilities)" class="pg-muted">不支持远程升级</span>
-            <span v-else-if="!targetVersion" class="pg-muted">请选择目标版本</span>
-            <span v-else-if="row.agent_version === targetVersion" class="pg-muted">已是该版本</span>
-            <span v-else-if="!hasPackage(row)" class="pg-muted">没有 {{ row.arch }} 的 {{ targetVersion }}</span>
-            <span v-else>可以升级</span>
+            <template v-if="force">
+              <span v-if="!targetVersion" class="pg-muted">请选择目标版本</span>
+              <span v-else-if="!hasPackage(row)" class="pg-muted">没有 {{ archLabel(forceArch) }} 的 {{ targetVersion }}</span>
+              <span v-else>强制升级（{{ archLabel(forceArch) }}）</span>
+            </template>
+            <template v-else>
+              <span v-if="!clientSupportsUpgrade(row.arch, row.capabilities)" class="pg-muted">不支持远程升级</span>
+              <span v-else-if="!targetVersion" class="pg-muted">请选择目标版本</span>
+              <span v-else-if="row.agent_version === targetVersion" class="pg-muted">已是该版本</span>
+              <span v-else-if="!hasPackage(row)" class="pg-muted">没有 {{ row.arch }} 的 {{ targetVersion }}</span>
+              <span v-else>可以升级</span>
+            </template>
           </template>
         </el-table-column>
       </el-table>
@@ -367,6 +411,7 @@ onUnmounted(() => window.clearInterval(timer))
         <el-table-column label="状态" width="110">
           <template #default="{ row }: { row: UpgradeTask }">
             <el-tag size="small" :type="upgradeStatusType[row.status] ?? 'info'" effect="plain">{{ upgradeLabel(row.status) }}</el-tag>
+            <el-tag v-if="row.forced" size="small" effect="plain">强制</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="阶段" width="120">

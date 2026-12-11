@@ -143,17 +143,10 @@ onMounted(load)
             <el-tooltip
               v-if="row.approval === 'approved'"
               :disabled="clientSupportsUpgrade(row.arch, row.capabilities)"
-              content="未报告架构或不支持远程升级"
+              content="未报告架构或不支持远程升级，可在对话框里强制指定架构"
             >
               <span>
-                <el-button
-                  link
-                  type="primary"
-                  :disabled="!clientSupportsUpgrade(row.arch, row.capabilities)"
-                  @click="openUpgrade(row)"
-                >
-                  升级
-                </el-button>
+                <el-button link type="primary" @click="openUpgrade(row)">升级</el-button>
               </span>
             </el-tooltip>
             <template v-if="row.approval === 'pending'">

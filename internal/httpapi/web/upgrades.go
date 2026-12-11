@@ -51,6 +51,7 @@ type UpgradeInfo struct {
 	Stage       string  `json:"stage"`
 	Error       string  `json:"error"`
 	Operator    string  `json:"operator"`
+	Forced      bool    `json:"forced"`
 	CreatedAt   string  `json:"created_at"`
 	SentAt      *string `json:"sent_at,omitempty"`
 	FinishedAt  *string `json:"finished_at,omitempty"`
@@ -79,7 +80,8 @@ func optTime(t time.Time) *string {
 func toUpgradeInfo(u *store.Upgrade) UpgradeInfo {
 	return UpgradeInfo{ID: u.ID, ClientID: u.ClientID, PackageID: u.PackageID, FromVersion: u.FromVersion,
 		ToVersion: u.ToVersion, Status: u.Status, Stage: u.Stage, Error: u.Error, Operator: u.Operator,
-		CreatedAt: u.CreatedAt.Format(time.RFC3339), SentAt: optTime(u.SentAt), FinishedAt: optTime(u.FinishedAt)}
+		Forced: u.Forced, CreatedAt: u.CreatedAt.Format(time.RFC3339), SentAt: optTime(u.SentAt),
+		FinishedAt: optTime(u.FinishedAt)}
 }
 
 // packageDir is the directory holding package files, next to the database.
@@ -355,12 +357,13 @@ func (s *Server) upgradeClient(w http.ResponseWriter, r *http.Request, rc *reqCt
 
 	var req struct {
 		PackageID int64 `json:"package_id"`
+		Force     bool  `json:"force"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
 
-	up, err := s.Hub.Upgrade(r.Context(), clientID, req.PackageID, rc.User.Itcode)
+	up, err := s.startClientUpgrade(r.Context(), clientID, req.PackageID, rc.User.Itcode, req.Force)
 	if err != nil {
 		return upgradeAPIError(err)
 	}
@@ -369,51 +372,77 @@ func (s *Server) upgradeClient(w http.ResponseWriter, r *http.Request, rc *reqCt
 	return nil
 }
 
+type batchUpgradeRequest struct {
+	ClientIDs []string `json:"client_ids"`
+	Version   string   `json:"version"`
+	Arch      string   `json:"arch"`
+	Force     bool     `json:"force"`
+}
+
 // batchUpgrade initiates upgrades for multiple clients.
+// Force uses the administrator-chosen arch for every client.
 func (s *Server) batchUpgrade(w http.ResponseWriter, r *http.Request, rc *reqCtx) error {
-	var req struct {
-		ClientIDs []string `json:"client_ids"`
-		Version   string   `json:"version"`
-	}
+	var req batchUpgradeRequest
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
 	if len(req.ClientIDs) > maxBatchClients {
 		return badRequest("客户端数量超过 500")
 	}
+	if req.Force && req.Arch != "amd64" && req.Arch != "arm64" {
+		return badRequest("arch 必须是 amd64 或 arm64")
+	}
+	writeJSON(w, http.StatusOK, s.runBatch(r.Context(), req, rc.User.Itcode))
+	return nil
+}
 
-	result := make([]BatchUpgradeResult, 0, len(req.ClientIDs))
-	var pkg *store.UpgradePackage
-	var pkgErr error
-
+func (s *Server) runBatch(ctx context.Context, req batchUpgradeRequest, operator string) []BatchUpgradeResult {
+	out := make([]BatchUpgradeResult, 0, len(req.ClientIDs))
+	var cached *store.UpgradePackage
 	for _, cid := range req.ClientIDs {
-		arch := s.Hub.ClientArch(cid)
-		if arch == "" {
-			errMsg := "客户端离线或未报告架构"
-			result = append(result, BatchUpgradeResult{ClientID: cid, Error: &errMsg})
-			continue
-		}
-		if pkg == nil || pkg.Arch != arch {
-			pkg, pkgErr = s.Store.PackageByVersionArch(r.Context(), req.Version, arch)
-			if pkgErr != nil {
-				e := "找不到匹配的升级包"
-				result = append(result, BatchUpgradeResult{ClientID: cid, Error: &e})
-				continue
-			}
-		}
+		out = append(out, s.upgradeClientBatch(ctx, cid, req, operator, &cached))
+	}
+	return out
+}
 
-		up, err := s.Hub.Upgrade(r.Context(), cid, pkg.ID, rc.User.Itcode)
-		if err != nil {
-			msg := upgradeErrText(err)
-			result = append(result, BatchUpgradeResult{ClientID: cid, Error: &msg})
-		} else {
-			uid := up.ID
-			result = append(result, BatchUpgradeResult{ClientID: cid, UpgradeID: &uid})
+func (s *Server) upgradeClientBatch(ctx context.Context, cid string, req batchUpgradeRequest, operator string, cached **store.UpgradePackage) BatchUpgradeResult {
+	pkg, errMsg := s.packageForBatch(ctx, cid, req, cached)
+	if errMsg != "" {
+		return BatchUpgradeResult{ClientID: cid, Error: &errMsg}
+	}
+	up, err := s.startClientUpgrade(ctx, cid, pkg.ID, operator, req.Force)
+	if err != nil {
+		msg := upgradeErrText(err)
+		return BatchUpgradeResult{ClientID: cid, Error: &msg}
+	}
+	uid := up.ID
+	return BatchUpgradeResult{ClientID: cid, UpgradeID: &uid}
+}
+
+func (s *Server) packageForBatch(ctx context.Context, cid string, req batchUpgradeRequest, cached **store.UpgradePackage) (*store.UpgradePackage, string) {
+	arch := req.Arch
+	if !req.Force {
+		arch = s.Hub.ClientArch(cid)
+		if arch == "" {
+			return nil, "客户端离线或未报告架构"
 		}
 	}
+	if *cached != nil && (*cached).Version == req.Version && (*cached).Arch == arch {
+		return *cached, ""
+	}
+	pkg, err := s.Store.PackageByVersionArch(ctx, req.Version, arch)
+	if err != nil {
+		return nil, "找不到匹配的升级包"
+	}
+	*cached = pkg
+	return pkg, ""
+}
 
-	writeJSON(w, http.StatusOK, result)
-	return nil
+func (s *Server) startClientUpgrade(ctx context.Context, clientID string, packageID int64, operator string, force bool) (*store.Upgrade, error) {
+	if force {
+		return s.Hub.ForceUpgrade(ctx, clientID, packageID, operator)
+	}
+	return s.Hub.Upgrade(ctx, clientID, packageID, operator)
 }
 
 // listUpgrades returns upgrades filtered by client_id and status.
