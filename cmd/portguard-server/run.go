@@ -63,7 +63,7 @@ func run(cfg *config.Config) error {
 	rep := reports.New(st, al)
 	rep.OnRuleHits = self.OnRuleHits
 	h.OnReport = rep.Hook
-	go rep.RunPurger(ctx, cfg.Stats.Retention.D(), cfg.SSHAudit.Retention.D())
+	go rep.RunPurger(ctx, cfg.Stats.Retention.D(), cfg.SSHAudit.Retention.D(), cfg.AccessEvents.Retention.D())
 
 	mux := http.NewServeMux()
 	mux.Handle("/ws", h)

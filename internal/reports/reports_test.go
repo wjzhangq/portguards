@@ -107,3 +107,21 @@ func TestPurge(t *testing.T) {
 		t.Fatalf("rows %d", len(rows))
 	}
 }
+
+func TestPurgeAccess(t *testing.T) {
+	h, st, id := setup(t)
+	ctx := context.Background()
+	old := time.Now().Add(-10 * 24 * time.Hour)
+	ev := store.AccessEvent{Port: 80, Kind: "blacklist_drop", IP: "1.2.3.4", Samples: 1, SampleRate: 5,
+		FirstSeen: old, LastSeen: old, ReceivedAt: old}
+	if err := st.AddAccessEvents(ctx, id, []store.AccessEvent{ev}, 3, old, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	h.PurgeAccess(ctx, 7*24*time.Hour)
+	if _, total, _ := st.QueryAccessEvents(ctx, id, store.AccessFilter{}); total != 0 {
+		t.Fatalf("rows %d", total)
+	}
+	if dropped, _, _ := st.AccessOverflow(ctx, id); dropped != 0 {
+		t.Fatalf("overflow %d", dropped)
+	}
+}

@@ -56,6 +56,8 @@ func (c *Conn) dispatch(ph *phase, env Envelope) {
 		}
 	case "ssh_events":
 		c.h.handleSSHEvents(c, env)
+	case "access_events":
+		c.h.handleAccessEvents(c, env)
 	case "procs_report":
 		var rep ProcsReport
 		if err := json.Unmarshal(env.Data, &rep); err != nil || rep.Procs == nil || len(rep.Procs) > maxProcRows {

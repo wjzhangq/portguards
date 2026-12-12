@@ -65,6 +65,9 @@ stats:
 
 ssh_audit:
   retention: 2160h                 # 保留 90 天的 SSH 登录事件
+
+access_events:
+  retention: 168h                  # 保留 7 天的端口访问采样事件
 ```
 
 ## 客户端配置

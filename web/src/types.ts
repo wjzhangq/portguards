@@ -254,6 +254,28 @@ export interface SshEventsPage {
   events: SshEvent[] | null
 }
 
+export type AccessKind = 'blacklist_drop' | 'whitelist_miss' | 'whitelist_accept'
+
+export interface AccessEventRow {
+  id: number
+  port: number
+  kind: AccessKind
+  ip: string
+  mac?: string
+  samples: number
+  sample_rate: number
+  first_seen: string
+  last_seen: string
+  received_at: string
+}
+
+export interface AccessEventsPage {
+  total: number
+  dropped: number
+  dropped_at: string | null
+  events: AccessEventRow[] | null
+}
+
 export interface UpgradePackage {
   id: number
   version: string

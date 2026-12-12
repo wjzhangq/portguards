@@ -320,6 +320,9 @@ self_service:
 stats:
   report_interval_secs: 60         # 写入 welcome.stats_interval_secs
   retention: 720h                  # 统计历史保留 30 天
+
+access_events:
+  retention: 168h                  # 端口访问采样事件保留 7 天
 ```
 
 时长用 Go `time.Duration` 格式。配置文件不存放任何 Token。
@@ -339,6 +342,8 @@ stats:
 | `clients` | 见下 |
 | `applications` | `id`、`itcode`、`client_id`、`port`、`target_type`（ip / mac）、`target_value`、`created_at`、`last_hit_at`、`expires_at` |
 | `stats` | `client_id`、`port`、`ts`、`boot_id`、`allowed`、`dropped`、`blacklisted`（原始累计值），按保留期清理 |
+| `access_events` | 端口访问采样：`client_id`、`port`、`kind`、`ip`、`mac`、`samples`、`sample_rate`、`first_seen`、`last_seen`、`received_at`。`samples` 是限速后的采样次数。按 `access_events.retention` 清理 |
+| `access_overflow` | 每个客户端最近一个上报周期因来源已满被丢弃的采样次数 |
 | `audit_logs` | `id`、`ts`、`actor`（itcode / `system` / `client:<client_ip>`）、`client_id`、`action`、`detail`（JSON）、`ok` |
 
 `clients` 表，一台客户端一行，策略直接存在这一行，不单独建表：

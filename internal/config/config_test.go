@@ -46,6 +46,9 @@ func TestDefaults(t *testing.T) {
 	if c.Stats.ReportIntervalSecs != 60 || c.Stats.Retention.D() != 720*time.Hour {
 		t.Errorf("stats defaults wrong: %+v", c.Stats)
 	}
+	if c.SSHAudit.Retention.D() != 2160*time.Hour || c.AccessEvents.Retention.D() != 168*time.Hour {
+		t.Errorf("audit retention defaults wrong: ssh=%s access=%s", c.SSHAudit.Retention.D(), c.AccessEvents.Retention.D())
+	}
 }
 
 func TestOverride(t *testing.T) {

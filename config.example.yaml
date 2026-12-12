@@ -25,3 +25,6 @@ stats:
 
 ssh_audit:
   retention: 2160h                 # keep 90 days of SSH login events
+
+access_events:
+  retention: 168h                  # keep 7 days of sampled access events

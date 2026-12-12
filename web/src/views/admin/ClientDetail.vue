@@ -17,6 +17,7 @@ import PolicyEditor from './PolicyEditor.vue'
 import StatsChart from './StatsChart.vue'
 import SamplesTable from './SamplesTable.vue'
 import SshLogTable from './SshLogTable.vue'
+import AccessLogTable from './AccessLogTable.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -98,6 +99,10 @@ const sshAuditUnavailable = computed(() => {
   const caps = client.value?.capabilities as Record<string, unknown> | null | undefined
   if (!caps || caps.ssh_audit !== false) return ''
   return typeof caps.ssh_audit_unavailable === 'string' ? caps.ssh_audit_unavailable : '未说明原因'
+})
+const accessEventsOff = computed(() => {
+  const caps = client.value?.capabilities as Record<string, unknown> | null | undefined
+  return !!caps && caps.access_events === false
 })
 
 const protectedPorts = computed(() => (client.value?.protected_ports ?? []).join(', ') || '-')
@@ -210,6 +215,9 @@ onMounted(load)
             :approved="approved"
             :audit-unavailable="sshAuditUnavailable"
           />
+        </el-tab-pane>
+        <el-tab-pane label="访问事件" name="access" lazy>
+          <AccessLogTable :client-id="client.client_id" :approved="approved" :disabled="accessEventsOff" />
         </el-tab-pane>
       </el-tabs>
     </el-card>

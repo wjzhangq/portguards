@@ -220,3 +220,21 @@ type SSHEvents struct {
 type SSHAck struct {
 	AckedSeq int64 `json:"acked_seq"`
 }
+
+// AccessEvent is one sampled source in an access_events batch (protocol.md 7.6).
+type AccessEvent struct {
+	Port       int    `json:"port"`
+	Kind       string `json:"kind"`
+	IP         string `json:"ip"`
+	MAC        string `json:"mac,omitempty"`
+	Samples    int64  `json:"samples"`
+	SampleRate int64  `json:"sample_rate"`
+	FirstSeen  string `json:"first_seen"`
+	LastSeen   string `json:"last_seen"`
+}
+
+// AccessEvents is the body of an access_events message. There is no reply.
+type AccessEvents struct {
+	Dropped int64         `json:"dropped"`
+	Events  []AccessEvent `json:"events"`
+}
