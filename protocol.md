@@ -378,6 +378,7 @@ loop:
 | `default_mode`                    | 未配置端口的模式，`deny` / `allow` / `monitor`               |
 | `gateway_macs`                    | 额外的网关 MAC，与自动探测的网关 MAC 合并                    |
 | `sample`                          | 采样参数，含义同配置文件的 `sample` 段                       |
+| `public_whitelist` / `public_blacklist` | 主机级名单，对全部端口生效，与端口模式无关，两份可以同时存在。`set_mode` 不会清空。规则结构同端口名单；同一份名单内不可重复或 IP 重叠，每份最多 10000 条。`expires_at` 只用于 `public_blacklist`。网关 MAC 不能加入。省略表示空 |
 | `ports[].port`                    | 端口号 1-65535。用数组而非对象，因为 JSON 对象的键只能是字符串 |
 | `ports[].mode`                    | 省略时使用 `default_mode`                                    |
 | `ports[].mac_only`                | 仅 `deny` 模式有效，默认 `false`                             |
@@ -388,13 +389,13 @@ loop:
 
 ### 5.2 应用规则
 
-1. **整体替换。** `policy` 中没有列出的端口，其本地配置被删除，回到 `default_mode`。黑白名单、`mac_only`、采样设置都以 `sync` 为准。
+1. **整体替换。** `policy` 中没有列出的端口，其本地配置被删除，回到 `default_mode`。黑白名单、`mac_only`、采样设置都以 `sync` 为准。`public_whitelist` 和 `public_blacklist` 同样以 `sync` 为准，省略表示清空。
 2. **原子性。** 客户端先校验整个 `policy`，再按“先内核、后磁盘”的顺序提交（同 `State::commit`）。任何一步失败，都保留之前的策略，返回失败的 `sync_result`。
 3. **不需要 `force`。** `sync` 代表服务端已确认的最终状态，pgctl 中需要 `--force` 的确认（如切换到白名单为空的 `deny`）不再拦截。
 4. **本地约束照常生效：**
    - `protected_ports` 中的端口只能是 `allow` 或 `monitor`。`sync` 要求 `deny` 时，客户端改为 `allow` 并在 `warnings` 中说明，不视为失败。
    - 网关 MAC 出现在名单中、IP 范围重叠、模式与名单类型不匹配等校验错误，导致整个 `sync` 失败。
-   - 已过期的黑名单条目被丢弃，并写入 `warnings`。
+   - 已过期的黑名单条目（含 `public_blacklist`）被丢弃，并写入 `warnings`。
 5. **已建立连接的处理。** 新策略拒绝的来源，其已建立连接通过 conntrack 断开，与 pgctl 不带 `--keep-established` 时相同。服务端可以在 `data` 中设置 `"keep_established": true` 保留这些连接。
 6. **成功后**，客户端把 `revision` 保存到状态文件 `/var/lib/portguard/remote.json`。
 7. **写回配置文件。** 客户端把策略写回 `config.yaml`，作为离线和重启后的本地缓存。守护进程启动时先按本地文件执行，连上服务端后再以 `sync` 为准。
@@ -549,7 +550,8 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | `open`                    | 是否有任一协议在监听                                         |
 | `mode`                    | 当前生效的模式（已应用 `default_mode` 和 `protected_ports`） |
 | `configured`              | 策略中是否显式配置了该端口                                   |
-| `whitelist` / `blacklist` | 名单条目数；完整名单用 `config_get` 查询                     |
+| `whitelist` / `blacklist` | 该端口名单的条目数；完整名单用 `config_get` 查询             |
+| `public_whitelist` / `public_blacklist` | 可选。主机级公共白名单 / 黑名单的条目数，每一行相同。旧客户端省略这两个字段 |
 | （无进程信息）            | `ports_report` 不含监听进程。进程信息由 `procs_report` 单独上报（见 7.4 节），也可用 `procs` 指令即时查询（见 8.5 节） |
 | `sampling`                | 非 `monitor` 端口为 `null`；字段同 `proto.rs` 的 `SampleState` |
 
@@ -820,8 +822,8 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | `list`       | 无                                    | `ports`，行结构同 `PortRow`                    |
 | `stats`      | `port?`                               | `stats`，行结构同 `StatRow`                    |
 | `samples`    | `port?`、`limit?`、`offset?`、`sort?` | `samples`，见 8.4 节                           |
-| `config_get` | `port`                                | `port`，结构同 `PortInfo`，含完整黑白名单      |
-| `list_ls`    | `port`、`kind`                        | `rules`，行结构同 `RuleRow`，`index` 从 1 开始 |
+| `config_get` | `port`                                | `port`，结构同 `PortInfo`，含该端口的完整黑白名单。结果里可以带 `public_whitelist` 和 `public_blacklist`（主机级名单，与所查端口无关）。旧客户端省略这两个字段；服务端只在至少出现其中一个字段时才拿它们和保存的策略比较 |
+| `list_ls`    | `port`、`kind`，或 `scope: host`、`kind` | `rules`，行结构同 `RuleRow`，`index` 从 1 开始。`scope: host` 时列出对应的主机级名单，不带 `port` |
 | `procs`      | `port?`                               | `procs`，行结构同 `ProcRow`，见 8.5 节         |
 
 ### 8.3 修改类指令
@@ -832,14 +834,16 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | ---------------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
 | `set_mode`       | `port`、`mode`、`force`、`keep_established`                  | 切换模式。受保护端口只能切换为 `allow` 或 `monitor`，切换为 `deny` 返回 `protected_port`。会清空原名单，或切换到白名单为空的 `deny` 时，需 `force: true`，否则返回 `need_force` |
 | `set_mac_only`   | `port`、`on`                                                 | 仅 `deny` 端口。打开时若白名单中有 IP 规则，返回 `invalid_argument` |
-| `list_add`       | `port`、`kind`、`target`、`comment?`、`ttl_secs?`、`keep_established`、`force` | 添加规则。`ttl_secs` 只用于黑名单。黑名单覆盖受保护端口的现有连接，或 MAC 不在 ARP 表中时，需 `force` |
-| `list_rm`        | `port`、`kind`、`sel`、`keep_established`                    | 删除规则。`sel` 为 `{"index": 2}` 或 `{"value": {"ip": "10.0.0.5"}}` |
+| `list_add`       | `scope?`、`port?`、`kind`、`target`、`comment?`、`ttl_secs?`、`keep_established`、`force` | 添加规则。`ttl_secs` 只用于黑名单。黑名单覆盖受保护端口的现有连接，或 MAC 不在 ARP 表中时，需 `force` |
+| `list_rm`        | `scope?`、`port?`、`kind`、`sel`、`keep_established`         | 删除规则。`sel` 为 `{"index": 2}` 或 `{"value": {"ip": "10.0.0.5"}}` |
 | `sample_enable`  | `port`                                                       | 打开 `monitor` 端口的采样                                    |
 | `sample_disable` | `port`                                                       | 关闭 `monitor` 端口的采样                                    |
 | `sample_rate`    | `port`、`rate`                                               | 设置每秒采样上限，`0` 表示不限                               |
 | `sample_clear`   | `port?`                                                      | 清空采样数据；不带 `port` 时清空所有端口。不改变策略，不需要修订号 |
 
 `target` 取值为 `{"ip": "<IPv4 或 CIDR>"}` 或 `{"mac": "<MAC>"}`，`kind` 取值为 `whitelist` 或 `blacklist`。
+
+`scope` 取 `port`（默认）或 `host`。省略或 `port` 时必须带 `port`，规则写入该端口的名单。`host` 时不带 `port`，规则写入 `public_whitelist` 或 `public_blacklist`。主机级名单与端口模式无关，两份可以同时存在。修改类指令里只有 `list_add` 和 `list_rm` 接受 `scope: host`，其他修改类指令带上它时返回 `invalid_argument`。`list_ls` 用同样的 `scope: host` 查询主机级名单。
 
 `need_force` 的处理：服务端把 `error.message` 展示给操作人，确认后带 `force: true` 重发同一条修改（`revision` 不变，`id` 换新）。
 

@@ -92,7 +92,7 @@ Content-Type: application/json
 
 ### 4.2 端口策略管理
 
-进入某个客户端后，显示 `ports_report` 中的全部受管端口（已配置的和正在监听的），每行显示：端口、TCP/UDP、是否监听、当前模式、是否显式配置、是否受保护、mac_only、黑白名单条目数、采样状态。客户端离线时只显示服务端保存的策略。
+进入某个客户端后，显示 `ports_report` 中的全部受管端口（已配置的和正在监听的），每行显示：端口、TCP/UDP、是否监听、当前模式、是否显式配置、是否受保护、mac_only、黑白名单条目数、公共黑白名单条目数、采样状态。客户端离线时只显示服务端保存的策略。
 
 管理界面完整支持协议的修改类指令（`protocol.md` 8.3 节）：
 
@@ -101,12 +101,13 @@ Content-Type: application/json
 | 切换模式 | `set_mode` | deny / allow / monitor。受保护端口不能选 deny |
 | 开关 mac_only | `set_mac_only` | 仅 deny 端口 |
 | 添加 / 删除名单规则 | `list_add` / `list_rm` | deny 端口管理白名单，monitor 端口管理黑名单。规则为 IP、CIDR 网段或 MAC，可写备注；黑名单可设 TTL |
+| 添加 / 删除公共名单 | `list_add` / `list_rm`（`scope: host`） | 对所有端口生效，不随端口模式切换清空。白名单和黑名单可以同时存在。黑名单可设 TTL |
 | 采样开关、采样速率 | `sample_enable` / `sample_disable` / `sample_rate` | 仅 monitor 端口 |
 | 清空采样数据 | `sample_clear` | 单端口或全部端口 |
 
 客户端级别的策略也可编辑：`default_mode`、`gateway_macs`、`sample`（`max_sources_per_port`、`max_age`、`rate`）。修改后服务端下发 `sync`。
 
-完整名单用 `config_get` 实时查询客户端，页面同时显示服务端保存的名单；两者不一致时提示「待同步」。
+完整名单用 `config_get` 实时查询客户端，页面同时显示服务端保存的名单；两者不一致时提示「待同步」。公共名单不在端口配置里，端口详情单独返回。旧客户端的 `config_get` 不带 `public_whitelist` / `public_blacklist` 时，服务端不把缺字段当成差异。
 
 **need_force 确认**：客户端返回 `need_force` 时，页面弹窗展示 `error.message`，管理员确认后带 `force: true` 重发（`protocol.md` 8.3 节）。
 
@@ -287,7 +288,7 @@ Content-Type: application/json
 | `GET /api/v1/clients` | 客户端列表，字段同 4.1 节 |
 | `GET /api/v1/clients/{client_id}` | 单个客户端详情 |
 | `GET /api/v1/clients/{client_id}/ports` | 最近一次 `ports_report` |
-| `GET /api/v1/clients/{client_id}/ports/{port}` | 端口完整配置，含黑白名单（服务端保存的策略） |
+| `GET /api/v1/clients/{client_id}/ports/{port}` | 端口完整配置，含黑白名单和主机级公共名单（服务端保存的策略） |
 | `GET /api/v1/clients/{client_id}/stats?port=&from=&to=` | 统计历史 |
 | `GET /api/v1/clients/{client_id}/samples?port=&limit=&offset=&sort=` | 实时向客户端查询采样；客户端离线返回 503 |
 
