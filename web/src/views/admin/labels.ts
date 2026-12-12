@@ -38,3 +38,14 @@ export const macRe = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/
 export function listKind(m: Mode): 'whitelist' | 'blacklist' | null {
   return m === 'deny' ? 'whitelist' : m === 'monitor' ? 'blacklist' : null
 }
+
+/**
+ * Host-level public lists apply to every port and carry no mode coupling, so a
+ * host may hold both at once and they survive port mode changes.
+ */
+export const hostListText: Record<'whitelist' | 'blacklist', string> = {
+  whitelist: '公共白名单',
+  blacklist: '公共黑名单',
+}
+
+export const hostListKinds: ('whitelist' | 'blacklist')[] = ['whitelist', 'blacklist']

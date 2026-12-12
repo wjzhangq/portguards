@@ -1,7 +1,11 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, ApiError, errMsg } from '@/api'
 
-export type CmdArgs = Record<string, unknown>
+export interface CmdArgs {
+  scope?: 'host' | 'port'
+  port?: number
+  [key: string]: unknown
+}
 
 const errHints: Record<string, string> = {
   offline: '客户端不在线',

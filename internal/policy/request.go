@@ -27,6 +27,27 @@ type Args struct {
 	Limit           int       `json:"limit,omitempty"`
 	Offset          int       `json:"offset,omitempty"`
 	Sort            string    `json:"sort,omitempty"`
+	Scope           string    `json:"scope,omitempty"`
+}
+
+// Scopes of the list commands: a single port or the host-wide public lists.
+const (
+	ScopePort = "port"
+	ScopeHost = "host"
+)
+
+// Host reports whether the args address the host-level public lists.
+func (a Args) Host() bool { return a.Scope == ScopeHost }
+
+// scoped writes the port/scope pair that identifies the list a command targets.
+// Host-level commands carry scope only; port-level ones stay on the wire format
+// they had before scope existed.
+func scoped(m map[string]any, a Args) {
+	if a.Host() {
+		m["scope"] = ScopeHost
+		return
+	}
+	m["port"] = a.Port
 }
 
 // Request is a command with its arguments.
@@ -88,17 +109,20 @@ func (r Request) ArgsMap() map[string]any {
 	case "set_mac_only":
 		m["port"], m["on"] = a.Port, a.On
 	case "list_add":
-		m["port"], m["kind"], m["target"], m["keep_established"], m["force"] = a.Port, a.Kind, a.Target, a.KeepEstablished, a.Force
+		m["kind"], m["target"], m["keep_established"], m["force"] = a.Kind, a.Target, a.KeepEstablished, a.Force
+		scoped(m, a)
 		opt("comment", a.Comment, a.Comment != "")
 		opt("ttl_secs", a.TTLSecs, a.TTLSecs != nil)
 	case "list_rm":
-		m["port"], m["kind"], m["sel"], m["keep_established"] = a.Port, a.Kind, a.Sel, a.KeepEstablished
+		m["kind"], m["sel"], m["keep_established"] = a.Kind, a.Sel, a.KeepEstablished
+		scoped(m, a)
 	case "sample_enable", "sample_disable", "config_get":
 		m["port"] = a.Port
 	case "sample_rate":
 		m["port"], m["rate"] = a.Port, a.Rate
 	case "list_ls":
-		m["port"], m["kind"] = a.Port, a.Kind
+		m["kind"] = a.Kind
+		scoped(m, a)
 	case "stats", "sample_clear", "samples":
 		opt("port", a.Port, a.Port != 0)
 		opt("limit", a.Limit, a.Limit != 0)
