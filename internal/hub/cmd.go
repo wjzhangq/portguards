@@ -21,6 +21,10 @@ type Outcome struct {
 	// Offline is true when the change was stored on the server only and
 	// will reach the client with the next sync.
 	Offline bool `json:"offline"`
+	// Execution is the per-port result of the change. PublicExecution is the
+	// host-level lists. Both are empty for queries.
+	Execution       []policy.PortExec `json:"execution,omitempty"`
+	PublicExecution policy.PortExec   `json:"public_execution,omitempty"`
 }
 
 type cmdMsg struct {
@@ -113,7 +117,9 @@ func (h *Hub) storeOffline(ctx context.Context, row *store.Client, before, next 
 	if h.OnPolicyChanged != nil {
 		h.OnPolicyChanged(row.ID, before, next)
 	}
-	return Outcome{Revision: rev, Offline: true, Result: Result{OK: true, Revision: rev}}, nil
+	exec, public := policy.Execution(next, rev, row.AppliedRevision, nil)
+	return Outcome{Revision: rev, Offline: true, Result: Result{OK: true, Revision: rev},
+		Execution: exec, PublicExecution: public}, nil
 }
 
 // sendCmd delivers a mutating command; resync reports whether a sync must follow.
@@ -144,7 +150,9 @@ func (h *Hub) sendCmd(ctx context.Context, c *Conn, row *store.Client, before, n
 	if h.OnPolicyChanged != nil {
 		h.OnPolicyChanged(row.ID, before, next)
 	}
-	return Outcome{Result: res, Revision: rev}, res.Revision != rev, nil
+	h.confirmPorts(c, operator, rev)
+	exec, public := policy.Execution(next, rev, res.Revision, policy.ParseObservation(c.bestSnapshot()))
+	return Outcome{Result: res, Revision: rev, Execution: exec, PublicExecution: public}, res.Revision != rev, nil
 }
 
 // query runs a read-only command (or sample_clear) on a live client.

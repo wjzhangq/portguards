@@ -47,7 +47,6 @@ function toTarget(v: string): { ip: string } | { mac: string } {
 function done(ok: boolean) {
   busy.value = false
   if (!ok) return
-  ElMessage.success('已提交')
   load()
   emit('changed')
 }

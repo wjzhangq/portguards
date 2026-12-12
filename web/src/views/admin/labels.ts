@@ -1,4 +1,4 @@
-import type { Approval, Mode, SyncState } from '@/types'
+import type { Approval, ExecStatus, Mode, SyncState } from '@/types'
 
 export const approvalText: Record<Approval, string> = {
   pending: '待审批',
@@ -31,6 +31,20 @@ export const modeText: Record<Mode, string> = {
 }
 
 export const modes: Mode[] = ['deny', 'allow', 'monitor']
+
+export const execText: Record<ExecStatus, string> = {
+  applied: '已生效',
+  pending: '待执行',
+  diverged: '不一致',
+  unknown: '未确认',
+}
+
+export const execType: Record<ExecStatus, 'success' | 'warning' | 'danger' | 'info'> = {
+  applied: 'success',
+  pending: 'warning',
+  diverged: 'danger',
+  unknown: 'info',
+}
 
 export const macRe = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/
 

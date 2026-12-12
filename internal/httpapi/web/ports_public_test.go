@@ -17,6 +17,17 @@ func TestServerPortRowsPublicCounts(t *testing.T) {
 	}
 }
 
+func TestApplyExec(t *testing.T) {
+	rows := []PortRow{{Port: 80}, {Port: 443}}
+	applyExec(rows, []policy.PortExec{
+		{Port: 80, Status: policy.ExecApplied},
+		{Port: 443, Status: policy.ExecDiverged, Detail: "mode is allow, server has deny"},
+	})
+	if rows[0].Exec != "applied" || rows[0].ExecDetail != "" || rows[1].Exec != "diverged" || rows[1].ExecDetail == "" {
+		t.Fatalf("%+v", rows)
+	}
+}
+
 func TestHasPublicLists(t *testing.T) {
 	if hasPublicLists(nil) || hasPublicLists([]byte(`{"mode":"deny","whitelist":[]}`)) {
 		t.Fatal("missing keys must not count as reported")

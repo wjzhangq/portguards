@@ -61,6 +61,13 @@ export interface SelfPorts {
 // Admin console types
 
 export type Mode = 'deny' | 'allow' | 'monitor'
+export type ExecStatus = 'applied' | 'pending' | 'diverged' | 'unknown'
+
+export interface PortExec {
+  port?: number
+  status: ExecStatus
+  detail?: string
+}
 export type SyncState = 'synced' | 'pending' | 'failed'
 /** Admin approval of a client MAC (protocol.md 3); distinct from SyncState's "pending". */
 export type Approval = 'pending' | 'approved' | 'rejected'
@@ -167,6 +174,8 @@ export interface PortRow {
   public_whitelist: number
   public_blacklist: number
   sampling: Sampling | null
+  exec?: ExecStatus
+  exec_detail?: string
   procs?: ProcRow[] | null
 }
 
@@ -186,6 +195,8 @@ export interface PortsResult {
   revision: number
   ports: PortRow[] | null
   procs_truncated?: boolean
+  execution?: PortExec[]
+  public_execution?: PortExec
 }
 
 /** Host-level lists returned alongside a port config; they apply to every port. */

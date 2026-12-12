@@ -48,6 +48,8 @@ func ok(t *testing.T, a *hubtest.Agent) map[string]any {
 	var cmd map[string]any
 	json.Unmarshal(m.Data, &cmd)
 	a.SendReply("cmd_result", "r-"+m.ID, m.ID, map[string]any{"ok": true, "revision": cmd["revision"]})
+	rev, _ := cmd["revision"].(float64)
+	ackList(t, a, int64(rev))
 	return cmd
 }
 

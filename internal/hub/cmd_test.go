@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wjzhangq/portguards/internal/hub/hubtest"
 	"github.com/wjzhangq/portguards/internal/policy"
 	"github.com/wjzhangq/portguards/internal/store"
 )
@@ -26,6 +27,24 @@ func (e *env) doAsync(id string, req string) chan doResult {
 		ch <- doResult{out, err}
 	}()
 	return ch
+}
+
+// replyList answers the execution-check list command.
+func replyList(t *testing.T, a *hubtest.Agent, rev int64, ports []any) {
+	t.Helper()
+	m := mustMsg(t)(a.Expect("cmd", wait))
+	var cmd struct {
+		Cmd      string `json:"cmd"`
+		Revision int64  `json:"revision"`
+	}
+	if err := m.Decode(&cmd); err != nil || cmd.Cmd != "list" || cmd.Revision != 0 {
+		t.Fatalf("list cmd: %s %v", m.Data, err)
+	}
+	if ports == nil {
+		ports = []any{}
+	}
+	a.SendReply("cmd_result", "rl-"+m.ID, m.ID, map[string]any{"ok": true, "revision": rev,
+		"result": map[string]any{"type": "ports", "ports": ports}})
 }
 
 func recvDo(t *testing.T, ch chan doResult) doResult {
@@ -67,9 +86,23 @@ func TestCmdOnlineSuccess(t *testing.T) {
 		t.Fatalf("cmd: %s", m.Data)
 	}
 	a.SendReply("cmd_result", "r1", m.ID, map[string]any{"ok": true, "revision": 43, "messages": []string{"added"}})
+	replyList(t, a, 43, []any{
+		map[string]any{"port": 8080, "mode": "deny", "configured": true, "whitelist": 2, "blacklist": 0,
+			"public_whitelist": 0, "public_blacklist": 0},
+		map[string]any{"port": 9000, "mode": "monitor", "configured": true, "whitelist": 0, "blacklist": 0,
+			"public_whitelist": 0, "public_blacklist": 0},
+	})
 	r := recvDo(t, ch)
 	if r.err != nil || r.out.Offline || r.out.Revision != 43 || r.out.Result.Messages[0] != "added" {
 		t.Fatalf("%+v %v", r.out, r.err)
+	}
+	if r.out.PublicExecution.Status != policy.ExecApplied {
+		t.Fatalf("public execution: %+v", r.out.PublicExecution)
+	}
+	for _, e := range r.out.Execution {
+		if e.Status != policy.ExecApplied {
+			t.Fatalf("execution: %+v", r.out.Execution)
+		}
 	}
 	c, _ := e.st.ClientByID(context.Background(), id)
 	p, _ := policy.Parse(c.Policy)
@@ -155,6 +188,9 @@ func TestCmdOfflineThenSync(t *testing.T) {
 	r := recvDo(t, e.doAsync(id, cmdAdd))
 	if r.err != nil || !r.out.Offline || r.out.Revision != 43 {
 		t.Fatalf("%+v %v", r.out, r.err)
+	}
+	if len(r.out.Execution) != 2 || r.out.Execution[0].Status != policy.ExecPending || r.out.PublicExecution.Status != policy.ExecPending {
+		t.Fatalf("offline execution: %+v public %+v", r.out.Execution, r.out.PublicExecution)
 	}
 	c, _ := e.st.ClientByID(context.Background(), id)
 	if c.Revision != 43 || c.AppliedRevision != 42 {

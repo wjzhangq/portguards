@@ -2,9 +2,9 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, errMsg } from '@/api'
-import type { Mode, PortRow, PortsResult } from '@/types'
+import type { Mode, PortExec, PortRow, PortsResult } from '@/types'
 import { runCmd, type CmdArgs } from './command'
-import { modes, modeText } from './labels'
+import { execText, execType, modes, modeText } from './labels'
 import PortRules from './PortRules.vue'
 import ProcList from './ProcList.vue'
 
@@ -12,6 +12,8 @@ const props = defineProps<{ clientId: string }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const rows = ref<PortRow[]>([])
+const execution = ref<PortExec[]>([])
+const publicExec = ref<PortExec | null>(null)
 const source = ref<'live' | 'server'>('server')
 const procsTruncated = ref(false)
 const loading = ref(false)
@@ -24,6 +26,8 @@ function load() {
     .get<PortsResult>(`/clients/${encodeURIComponent(props.clientId)}/ports`)
     .then((r) => {
       rows.value = (r.ports ?? []).slice().sort((a, b) => a.port - b.port)
+      execution.value = r.execution ?? []
+      publicExec.value = r.public_execution ?? null
       source.value = r.source
       procsTruncated.value = !!r.procs_truncated
     })
@@ -35,10 +39,7 @@ function send(port: number, cmd: string, args: CmdArgs) {
   busyPort.value = port
   runCmd(props.clientId, cmd, { port, ...args }).then((ok) => {
     busyPort.value = null
-    if (ok) {
-      ElMessage.success('已提交')
-      emit('changed')
-    }
+    if (ok) emit('changed')
     load()
   })
 }
@@ -59,6 +60,19 @@ function addPort() {
   addForm.port = undefined
 }
 
+function execSummary(): string {
+  const parts: string[] = []
+  const n = (s: PortExec['status']) => execution.value.filter((e) => e.status === s).length
+  if (n('applied')) parts.push(`${n('applied')} 已生效`)
+  if (n('pending')) parts.push(`${n('pending')} 待执行`)
+  if (n('diverged')) parts.push(`${n('diverged')} 不一致`)
+  if (n('unknown')) parts.push(`${n('unknown')} 未确认`)
+  if (publicExec.value && publicExec.value.status !== 'applied') {
+    parts.push(`公共名单${execText[publicExec.value.status]}`)
+  }
+  return parts.join('，')
+}
+
 function proto(r: PortRow): string {
   const p = [r.tcp ? 'TCP' : '', r.udp ? 'UDP' : ''].filter(Boolean)
   return p.length ? p.join('/') : '-'
@@ -73,6 +87,7 @@ onMounted(load)
     <div class="pg-port-bar">
       <span class="pg-muted">
         数据来源：{{ source === 'live' ? '客户端实时上报' : '服务端策略（客户端离线）' }}
+        <span v-if="execSummary()"> · {{ execSummary() }}</span>
         <el-tag v-if="procsTruncated" size="small" type="warning" style="margin-left: 8px">进程列表已截断</el-tag>
       </span>
       <div style="display: flex; gap: 8px">
@@ -126,6 +141,14 @@ onMounted(load)
             />
           </el-select>
           <span v-if="!row.configured" class="pg-muted" style="margin-left: 4px">默认</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="执行" width="110">
+        <template #default="{ row }: { row: PortRow }">
+          <el-tooltip v-if="row.exec" :content="row.exec_detail || execText[row.exec]" placement="top" :disabled="!row.exec_detail">
+            <el-tag size="small" :type="execType[row.exec]">{{ execText[row.exec] }}</el-tag>
+          </el-tooltip>
+          <span v-else class="pg-muted">-</span>
         </template>
       </el-table-column>
       <el-table-column label="仅 MAC" width="80">

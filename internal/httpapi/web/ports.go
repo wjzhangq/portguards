@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/wjzhangq/portguards/internal/hub"
 	"github.com/wjzhangq/portguards/internal/policy"
@@ -24,6 +25,8 @@ type PortRow struct {
 	PublicWhitelist int              `json:"public_whitelist"`
 	PublicBlacklist int              `json:"public_blacklist"`
 	Sampling        *policy.Sampling `json:"sampling"`
+	Exec            string           `json:"exec,omitempty"`
+	ExecDetail      string           `json:"exec_detail,omitempty"`
 	Procs           []hub.ProcRow    `json:"procs"` // always null: process info is live only
 }
 
@@ -44,28 +47,91 @@ func (s *Server) listPorts(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 	if err != nil {
 		return err
 	}
-	if live := s.Hub.LiveState(c.ID); live != nil && len(live.Ports) > 0 {
-		var rep struct {
-			Revision int64           `json:"revision"`
-			Ports    json.RawMessage `json:"ports"`
+	snap := s.Hub.PortsSnapshot(c.ID)
+	p, perr := policy.Parse(c.Policy)
+	var exec []policy.PortExec
+	var public policy.PortExec
+	if perr == nil {
+		exec, public = policy.Execution(p, c.Revision, c.AppliedRevision, policy.ParseObservation(snap))
+	}
+	if len(snap) > 0 {
+		var procs json.RawMessage
+		if live := s.Hub.LiveState(c.ID); live != nil {
+			procs = live.Procs
 		}
-		json.Unmarshal(live.Ports, &rep)
-		out := map[string]any{"source": "live", "revision": rep.Revision, "ports": rawOrNull(rep.Ports), "procs_truncated": false}
-		var rows []map[string]json.RawMessage
-		if json.Unmarshal(rep.Ports, &rows) == nil && rows != nil {
-			out["procs_truncated"] = attachProcs(rows, live.Procs)
-			out["ports"] = rows
-		}
-		writeJSON(w, http.StatusOK, out)
+		writeJSON(w, http.StatusOK, livePortsBody(snap, procs, exec, public))
 		return nil
 	}
-	p, err := policy.Parse(c.Policy)
-	if err != nil {
-		return err
+	if perr != nil {
+		return perr
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"source": "server", "revision": c.Revision,
-		"ports": ServerPortRows(p, hub.ClientCtx(c).Protected)})
+	rows := ServerPortRows(p, hub.ClientCtx(c).Protected)
+	applyExec(rows, exec)
+	writeJSON(w, http.StatusOK, execFields(map[string]any{"source": "server", "revision": c.Revision, "ports": rows}, exec, public))
 	return nil
+}
+
+// livePortsBody renders a client snapshot and stamps each row with exec status.
+func livePortsBody(snap, procs json.RawMessage, exec []policy.PortExec, public policy.PortExec) map[string]any {
+	var rep struct {
+		Revision int64           `json:"revision"`
+		Ports    json.RawMessage `json:"ports"`
+	}
+	json.Unmarshal(snap, &rep)
+	out := execFields(map[string]any{"source": "live", "revision": rep.Revision, "ports": rawOrNull(rep.Ports),
+		"procs_truncated": false}, exec, public)
+	var rows []map[string]json.RawMessage
+	if json.Unmarshal(rep.Ports, &rows) == nil && rows != nil {
+		out["procs_truncated"] = attachProcs(rows, procs)
+		attachExec(rows, exec)
+		out["ports"] = rows
+	}
+	return out
+}
+
+func execFields(out map[string]any, exec []policy.PortExec, public policy.PortExec) map[string]any {
+	if exec != nil {
+		out["execution"] = exec
+	}
+	if public.Status != "" {
+		out["public_execution"] = public
+	}
+	return out
+}
+
+func applyExec(rows []PortRow, exec []policy.PortExec) {
+	by := map[int]policy.PortExec{}
+	for _, e := range exec {
+		by[e.Port] = e
+	}
+	for i := range rows {
+		e, ok := by[rows[i].Port]
+		if !ok {
+			continue
+		}
+		rows[i].Exec = string(e.Status)
+		rows[i].ExecDetail = e.Detail
+	}
+}
+
+func attachExec(rows []map[string]json.RawMessage, exec []policy.PortExec) {
+	by := map[int]policy.PortExec{}
+	for _, e := range exec {
+		by[e.Port] = e
+	}
+	for _, row := range rows {
+		var port int
+		json.Unmarshal(row["port"], &port)
+		e, ok := by[port]
+		if !ok {
+			continue
+		}
+		row["exec"] = json.RawMessage(strconv.Quote(string(e.Status)))
+		if e.Detail != "" {
+			b, _ := json.Marshal(e.Detail)
+			row["exec_detail"] = b
+		}
+	}
 }
 
 // attachProcs sets "procs" on each live port row from a procs_report. Rows get

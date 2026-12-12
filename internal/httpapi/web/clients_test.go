@@ -89,6 +89,7 @@ func TestClientCmdAndPorts(t *testing.T) {
 		if cmd["operator"] != "admin" {
 			t.Errorf("operator: %v", cmd)
 		}
+		ackList(t, a, 3)
 	}()
 	var out map[string]any
 	code, body = adm.do("POST", path, map[string]any{"cmd": "list_add", "args": map[string]any{"port": 8080,

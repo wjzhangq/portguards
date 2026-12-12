@@ -54,6 +54,9 @@ type Conn struct {
 	stateMu       sync.Mutex
 	offlineReason string          // why the client is going offline; "" means disconnected
 	ports         json.RawMessage // last ports_report data
+	portsRev      int64           // revision of ports
+	checked       json.RawMessage // last list snapshot, used to confirm execution
+	checkedRev    int64
 	warnings      []string        // last sync_result warnings
 	sampling      json.RawMessage // last known sampling availability
 	procs         json.RawMessage // last procs_report data

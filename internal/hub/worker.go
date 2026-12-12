@@ -44,9 +44,7 @@ func (c *Conn) dispatch(ph *phase, env Envelope) {
 		}
 	case "ports_report", "stats_report", "event":
 		if env.Type == "ports_report" {
-			c.stateMu.Lock()
-			c.ports = env.Data
-			c.stateMu.Unlock()
+			c.notePortsReport(env.Data)
 		}
 		if env.Type == "event" {
 			c.h.handleUpgradeEvent(c, env)

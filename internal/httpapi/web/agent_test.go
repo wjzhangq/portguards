@@ -81,6 +81,7 @@ func (e *env) agent(ip, machine string, caps map[string]any) (*hubtest.Agent, st
 type tester interface {
 	Helper()
 	Fatal(...any)
+	Fatalf(string, ...any)
 }
 
 func expect(t tester, a *hubtest.Agent, typ string) hubtest.Msg {
@@ -90,6 +91,22 @@ func expect(t tester, a *hubtest.Agent, typ string) hubtest.Msg {
 		t.Fatal(err)
 	}
 	return m
+}
+
+// ackList answers the port-execution list that follows a successful change.
+func ackList(t tester, a *hubtest.Agent, rev int64) {
+	t.Helper()
+	m := expect(t, a, "cmd")
+	var cmd map[string]any
+	json.Unmarshal(m.Data, &cmd)
+	if cmd["cmd"] != "list" {
+		t.Fatalf("want list, got %v", cmd["cmd"])
+	}
+	if _, has := cmd["revision"]; has {
+		t.Fatalf("list must not carry revision: %s", m.Data)
+	}
+	a.SendReply("cmd_result", "rl-"+m.ID, m.ID, map[string]any{"ok": true, "revision": rev,
+		"result": map[string]any{"type": "ports", "ports": []any{}}})
 }
 
 // respond answers the next cmd with body and returns the cmd data.
