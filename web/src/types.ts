@@ -97,6 +97,8 @@ export interface Policy {
   gateway_macs?: string[]
   sample?: SampleConfig
   ports?: PolicyPort[]
+  public_whitelist?: Rule[]
+  public_blacklist?: Rule[]
 }
 
 export interface LiveState {
@@ -162,6 +164,8 @@ export interface PortRow {
   mac_only: boolean
   whitelist: number
   blacklist: number
+  public_whitelist: number
+  public_blacklist: number
   sampling: Sampling | null
   procs?: ProcRow[] | null
 }
@@ -184,8 +188,15 @@ export interface PortsResult {
   procs_truncated?: boolean
 }
 
+/** Host-level lists returned alongside a port config; they apply to every port. */
+export interface PublicLists {
+  whitelist: Rule[]
+  blacklist: Rule[]
+}
+
 export interface PortDetail {
   server: PolicyPort
+  public?: PublicLists
   live: unknown
   pending: boolean
   live_error: string | null

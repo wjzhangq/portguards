@@ -13,13 +13,14 @@ type span struct {
 
 // checkConflicts reports duplicate MACs and overlapping IP ranges among
 // normalized targets in O(n log n) with an interval sweep.
-func checkConflicts(port int, kind string, ts []Target) error {
+// label describes the list for error messages (e.g., "port 8080 whitelist").
+func checkConflicts(label string, ts []Target) error {
 	macs := map[string]bool{}
 	spans := make([]span, 0, len(ts))
 	for _, t := range ts {
 		if t.MAC != "" {
 			if macs[t.MAC] {
-				return Errf(CodeInvalidArgument, "port %d %s: duplicate rule %s", port, kind, t)
+				return Errf(CodeInvalidArgument, "%s: duplicate rule %s", label, t)
 			}
 			macs[t.MAC] = true
 			continue
@@ -34,9 +35,9 @@ func checkConflicts(port int, kind string, ts []Target) error {
 		prev, cur := spans[i-1], spans[i]
 		if cur.lo <= prev.hi {
 			if cur.t == prev.t {
-				return Errf(CodeInvalidArgument, "port %d %s: duplicate rule %s", port, kind, cur.t)
+				return Errf(CodeInvalidArgument, "%s: duplicate rule %s", label, cur.t)
 			}
-			return Errf(CodeInvalidArgument, "port %d %s: %s overlaps existing rule %s", port, kind, cur.t, prev.t)
+			return Errf(CodeInvalidArgument, "%s: %s overlaps existing rule %s", label, cur.t, prev.t)
 		}
 		if prev.hi > cur.hi {
 			spans[i].hi = prev.hi // keep the running maximum end
@@ -61,6 +62,18 @@ func DropExpired(p *Policy, now time.Time) []string {
 		if len(pp.Blacklist) > 0 {
 			pp.Blacklist = kept
 		}
+	}
+	// Also drop expired rules from public blacklist
+	publicBlacklist := p.PublicBlacklist[:0:0]
+	for _, r := range p.PublicBlacklist {
+		if r.ExpiresAt != nil && !r.ExpiresAt.After(now) {
+			warnings = append(warnings, "public blacklist: dropped expired "+r.String())
+			continue
+		}
+		publicBlacklist = append(publicBlacklist, r)
+	}
+	if len(p.PublicBlacklist) > 0 {
+		p.PublicBlacklist = publicBlacklist
 	}
 	return warnings
 }

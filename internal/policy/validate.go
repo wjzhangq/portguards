@@ -28,6 +28,10 @@ func Validate(p Policy, ctx Ctx) error {
 	if p.Sample != nil && p.Sample.Rate != nil && *p.Sample.Rate < 0 {
 		return Errf(CodeInvalidArgument, "sample.rate must be >= 0")
 	}
+	// Validate host-level lists (no mode coupling, both can coexist)
+	if err := validateHostLists(p, gw); err != nil {
+		return err
+	}
 	seen := map[int]bool{}
 	for i := range p.Ports {
 		pp := &p.Ports[i]
@@ -36,6 +40,18 @@ func Validate(p Policy, ctx Ctx) error {
 		}
 		seen[pp.Port] = true
 		if err := validatePort(pp, p.EffectiveMode(pp.Port), gw, ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateHostLists checks the host-wide public lists. They carry no mode
+// coupling: a host may hold a public whitelist and a public blacklist at the
+// same time, and both keep applying across port mode changes.
+func validateHostLists(p Policy, gw map[string]bool) error {
+	for _, kind := range []string{"whitelist", "blacklist"} {
+		if err := checkList(hostLabel(kind), kind, *hostList(&p, kind), gw, false); err != nil {
 			return err
 		}
 	}
@@ -87,7 +103,24 @@ func validatePort(pp *Port, mode Mode, gw map[string]bool, ctx Ctx) error {
 		}
 		norm = append(norm, t)
 	}
-	return checkConflicts(pp.Port, kind, norm)
+	return checkConflicts(portLabel(pp.Port, kind), norm)
+}
+
+// checkList validates one rule list and its internal conflicts.
+// label describes the list for error messages (e.g., "port 8080 whitelist").
+func checkList(label, kind string, list []Rule, gw map[string]bool, macOnly bool) error {
+	if len(list) > MaxRules {
+		return Errf(CodeInvalidArgument, "%s exceeds %d rules", label, MaxRules)
+	}
+	norm := make([]Target, 0, len(list))
+	for _, r := range list {
+		t, err := checkRuleWithLabel(label, kind, r, gw, macOnly)
+		if err != nil {
+			return err
+		}
+		norm = append(norm, t)
+	}
+	return checkConflicts(label, norm)
 }
 
 // checkRule validates one rule and returns its normalized target.
@@ -110,5 +143,31 @@ func checkRule(pp *Port, kind string, r Rule, gw map[string]bool) (Target, error
 	}
 	return t, nil
 }
+
+// checkRuleWithLabel is like checkRule but uses a label prefix instead of a Port.
+func checkRuleWithLabel(label, kind string, r Rule, gw map[string]bool, macOnly bool) (Target, error) {
+	t, err := r.Target.Normalize()
+	if err != nil {
+		return t, Errf(CodeInvalidArgument, "%s: %s", label, err.(*Error).Message)
+	}
+	if len(r.Comment) > MaxCommentLen {
+		return t, Errf(CodeInvalidArgument, "%s: comment exceeds %d bytes", label, MaxCommentLen)
+	}
+	if r.ExpiresAt != nil && kind != "blacklist" {
+		return t, Errf(CodeInvalidArgument, "%s: expires_at is only valid for blacklist rules", label)
+	}
+	if t.MAC != "" && gw[t.MAC] {
+		return t, Errf(CodeInvalidArgument, "%s: %s is a gateway MAC", label, t.MAC)
+	}
+	if t.IP != "" && macOnly {
+		return t, Errf(CodeInvalidArgument, "%s: IP rule %s not allowed", label, t.IP)
+	}
+	return t, nil
+}
+
+// portLabel and hostLabel name a rule list in error messages.
+func portLabel(port int, kind string) string { return "port " + itoa(port) + " " + kind }
+
+func hostLabel(kind string) string { return "public " + kind }
 
 func itoa(n int) string { return strconv.Itoa(n) }

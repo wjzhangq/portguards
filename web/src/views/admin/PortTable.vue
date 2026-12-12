@@ -140,11 +140,18 @@ onMounted(load)
           <span v-else class="pg-muted">-</span>
         </template>
       </el-table-column>
-      <el-table-column label="名单" width="110">
+      <el-table-column label="名单" width="150">
         <template #default="{ row }: { row: PortRow }">
-          <span v-if="row.mode === 'deny'">白 {{ row.whitelist }}</span>
-          <span v-else-if="row.mode === 'monitor'">黑 {{ row.blacklist }}</span>
-          <span v-else class="pg-muted">-</span>
+          <div class="pg-lists">
+            <span v-if="row.mode === 'deny'">白 {{ row.whitelist }}</span>
+            <span v-else-if="row.mode === 'monitor'">黑 {{ row.blacklist }}</span>
+            <span v-else class="pg-muted">-</span>
+            <el-tooltip content="公共名单对所有端口生效" placement="top">
+              <span v-if="row.public_whitelist || row.public_blacklist" class="pg-muted pg-public">
+                公共 白 {{ row.public_whitelist }} / 黑 {{ row.public_blacklist }}
+              </span>
+            </el-tooltip>
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="采样" min-width="240">
@@ -187,5 +194,14 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.pg-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pg-public {
+  font-size: 12px;
+  width: fit-content;
 }
 </style>

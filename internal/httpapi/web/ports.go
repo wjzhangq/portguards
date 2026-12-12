@@ -11,18 +11,20 @@ import (
 
 // PortRow mirrors a ports_report row; built from the stored policy when offline.
 type PortRow struct {
-	Port       int              `json:"port"`
-	TCP        *bool            `json:"tcp"`
-	UDP        *bool            `json:"udp"`
-	Open       *bool            `json:"open"`
-	Mode       policy.Mode      `json:"mode"`
-	Configured bool             `json:"configured"`
-	Protected  bool             `json:"protected"`
-	MacOnly    bool             `json:"mac_only"`
-	Whitelist  int              `json:"whitelist"`
-	Blacklist  int              `json:"blacklist"`
-	Sampling   *policy.Sampling `json:"sampling"`
-	Procs      []hub.ProcRow    `json:"procs"` // always null: process info is live only
+	Port            int              `json:"port"`
+	TCP             *bool            `json:"tcp"`
+	UDP             *bool            `json:"udp"`
+	Open            *bool            `json:"open"`
+	Mode            policy.Mode      `json:"mode"`
+	Configured      bool             `json:"configured"`
+	Protected       bool             `json:"protected"`
+	MacOnly         bool             `json:"mac_only"`
+	Whitelist       int              `json:"whitelist"`
+	Blacklist       int              `json:"blacklist"`
+	PublicWhitelist int              `json:"public_whitelist"`
+	PublicBlacklist int              `json:"public_blacklist"`
+	Sampling        *policy.Sampling `json:"sampling"`
+	Procs           []hub.ProcRow    `json:"procs"` // always null: process info is live only
 }
 
 // ServerPortRows renders the stored policy as port rows.
@@ -31,7 +33,8 @@ func ServerPortRows(p policy.Policy, protected []int) []PortRow {
 	for _, pp := range p.Ports {
 		rows = append(rows, PortRow{Port: pp.Port, Mode: p.EffectiveMode(pp.Port), Configured: true,
 			Protected: slices.Contains(protected, pp.Port), MacOnly: pp.MacOnly, Whitelist: len(pp.Whitelist),
-			Blacklist: len(pp.Blacklist), Sampling: pp.Sampling})
+			Blacklist: len(pp.Blacklist), PublicWhitelist: len(p.PublicWhitelist), PublicBlacklist: len(p.PublicBlacklist),
+			Sampling: pp.Sampling})
 	}
 	return rows
 }
@@ -102,9 +105,11 @@ func attachProcs(rows []map[string]json.RawMessage, procs json.RawMessage) (trun
 }
 
 type livePort struct {
-	Mode      policy.Mode   `json:"mode"`
-	Whitelist []policy.Rule `json:"whitelist"`
-	Blacklist []policy.Rule `json:"blacklist"`
+	Mode            policy.Mode   `json:"mode"`
+	Whitelist       []policy.Rule `json:"whitelist"`
+	Blacklist       []policy.Rule `json:"blacklist"`
+	PublicWhitelist []policy.Rule `json:"public_whitelist,omitempty"`
+	PublicBlacklist []policy.Rule `json:"public_blacklist,omitempty"`
 }
 
 func sameRules(a, b []policy.Rule) bool {
@@ -144,7 +149,11 @@ func (s *Server) getPort(w http.ResponseWriter, r *http.Request, rc *reqCtx) err
 		server = *pp
 		server.Mode = p.EffectiveMode(port)
 	}
-	out := map[string]any{"server": server, "live": nil, "pending": c.Revision != c.AppliedRevision, "live_error": nil}
+	// Host-level lists are not part of a port config: they apply to every port
+	// and survive mode changes, so they travel in their own object.
+	public := map[string]any{"whitelist": rulesOrEmpty(p.PublicWhitelist), "blacklist": rulesOrEmpty(p.PublicBlacklist)}
+	out := map[string]any{"server": server, "public": public, "live": nil,
+		"pending": c.Revision != c.AppliedRevision, "live_error": nil}
 	if s.Hub.Online(c.ID) {
 		res, err := s.Hub.Do(r.Context(), c.ID, rc.User.Itcode, policy.Request{Cmd: "config_get", Args: policy.Args{Port: port}})
 		if err != nil {
@@ -156,8 +165,34 @@ func (s *Server) getPort(w http.ResponseWriter, r *http.Request, rc *reqCtx) err
 			if lp.Mode != server.Mode || !sameRules(lp.Whitelist, server.Whitelist) || !sameRules(lp.Blacklist, server.Blacklist) {
 				out["pending"] = true
 			}
+			// Older clients omit the public lists from config_get; only compare
+			// them when the client actually reported them.
+			if hasPublicLists(res.Result.Result) &&
+				(!sameRules(lp.PublicWhitelist, p.PublicWhitelist) || !sameRules(lp.PublicBlacklist, p.PublicBlacklist)) {
+				out["pending"] = true
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
+}
+
+// rulesOrEmpty renders a rule list as [] instead of null so the admin console
+// can always iterate it.
+func rulesOrEmpty(rs []policy.Rule) []policy.Rule {
+	if rs == nil {
+		return []policy.Rule{}
+	}
+	return rs
+}
+
+// hasPublicLists reports whether a config_get result carries either public list.
+func hasPublicLists(raw json.RawMessage) bool {
+	var m map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	_, hasW := m["public_whitelist"]
+	_, hasB := m["public_blacklist"]
+	return hasW || hasB
 }

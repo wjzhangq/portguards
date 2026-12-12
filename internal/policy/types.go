@@ -57,10 +57,12 @@ type Sample struct {
 }
 
 type Policy struct {
-	DefaultMode Mode     `json:"default_mode"`
-	GatewayMACs []string `json:"gateway_macs,omitempty"`
-	Sample      *Sample  `json:"sample,omitempty"`
-	Ports       []Port   `json:"ports"`
+	DefaultMode     Mode     `json:"default_mode"`
+	GatewayMACs     []string `json:"gateway_macs,omitempty"`
+	Sample          *Sample  `json:"sample,omitempty"`
+	Ports           []Port   `json:"ports"`
+	PublicWhitelist []Rule   `json:"public_whitelist,omitempty"`
+	PublicBlacklist []Rule   `json:"public_blacklist,omitempty"`
 }
 
 // Empty returns a policy with no configured ports.

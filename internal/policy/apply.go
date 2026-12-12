@@ -10,8 +10,18 @@ func Apply(p Policy, r Request, o Opts) (Policy, error) {
 		return p, Errf(CodeUnknownCommand, "unsupported command %q", r.Cmd)
 	}
 	a := r.Args
-	if a.Port < 1 || a.Port > 65535 {
-		return p, Errf(CodeInvalidArgument, "port %d out of range 1-65535", a.Port)
+	switch a.Scope {
+	case "", ScopePort:
+		if a.Port < 1 || a.Port > 65535 {
+			return p, Errf(CodeInvalidArgument, "port %d out of range 1-65535", a.Port)
+		}
+	case ScopeHost:
+		// Host-level lists carry no port. Only the list commands are scoped.
+		if r.Cmd != "list_add" && r.Cmd != "list_rm" {
+			return p, Errf(CodeInvalidArgument, "%s does not accept scope %q", r.Cmd, a.Scope)
+		}
+	default:
+		return p, Errf(CodeInvalidArgument, "invalid scope %q", a.Scope)
 	}
 	q := p.Clone()
 	var err error
