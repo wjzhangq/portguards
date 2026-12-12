@@ -309,6 +309,18 @@ export interface UpgradePackage {
   created_at: string
 }
 
+/** Short-lived URL an operator copies and runs on the target machine. */
+export interface PackageDownloadLink {
+  url: string
+  command: string
+  sha256: string
+  size: number
+  version: string
+  arch: string
+  filename: string
+  expires_at: string
+}
+
 export type UpgradeStatus = 'queued' | 'sent' | 'accepted' | 'restarting' | 'succeeded' | 'failed' | 'unknown' | 'canceled'
 
 export interface UpgradeTask {

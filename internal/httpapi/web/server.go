@@ -84,6 +84,8 @@ func (s *Server) routes() {
 	s.route("POST /api/web/packages", admin, s.uploadPackage)
 	s.route("POST /api/web/packages/github", admin, s.importGitHubRelease)
 	s.route("DELETE /api/web/packages/{id}", admin, s.deletePackage)
+	s.route("POST /api/web/packages/{id}/download-link", admin, s.createPackageDownloadLink)
+	s.route("GET /download/package/{token}", public, s.downloadPackage)
 	s.route("POST /api/web/upgrades/batch", admin, s.batchUpgrade)
 	s.route("GET /api/web/upgrades", admin, s.listUpgrades)
 	s.route("POST /api/web/upgrades/{id}/cancel", admin, s.cancelUpgrade)

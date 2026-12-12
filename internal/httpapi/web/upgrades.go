@@ -546,12 +546,7 @@ func (s *Server) downloadUpgrade(w http.ResponseWriter, r *http.Request, rc *req
 		w.WriteHeader(http.StatusNotFound)
 		return nil
 	}
-	name := safeAttachmentName(pkg.Filename)
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", pkg.Size))
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	w.WriteHeader(http.StatusOK)
-	io.Copy(w, f)
+	writePackage(w, f, pkg)
 	return nil
 }
 
@@ -560,21 +555,5 @@ func (s *Server) openUpgradeFile(ctx context.Context, upgradeID string) (*os.Fil
 	if err != nil {
 		return nil, nil, err
 	}
-	pkg, err := s.Store.PackageByID(ctx, up.PackageID)
-	if err != nil {
-		return nil, nil, err
-	}
-	filePath, err := s.packagePath(pkg.SHA256)
-	if err != nil {
-		return nil, nil, err
-	}
-	st, err := os.Stat(filePath)
-	if err != nil || st.Size() != pkg.Size {
-		return nil, nil, os.ErrNotExist
-	}
-	f, err := os.Open(filePath)
-	if err != nil {
-		return nil, nil, err
-	}
-	return f, pkg, nil
+	return s.openPackageByID(ctx, up.PackageID)
 }

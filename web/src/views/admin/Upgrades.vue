@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox, type TableInstance, type UploadFile, type UploadInstance } from 'element-plus'
 import { api, errMsg, postForm } from '@/api'
 import { fmtBytes, fmtTime } from '@/format'
-import type { BatchUpgradeResult, ClientView, GitHubImport, UpgradePackage, UpgradeTask } from '@/types'
+import type { BatchUpgradeResult, ClientView, GitHubImport, PackageDownloadLink, UpgradePackage, UpgradeTask } from '@/types'
 import { archLabel, clientSupportsUpgrade, upgradeBlockReason, upgradeLabel, upgradeStatusType } from './upgrade'
 import { clientLabel } from './clientLabel'
 import ClientName from './ClientName.vue'
@@ -26,6 +26,9 @@ const force = ref(false)
 const selected = ref<ClientView[]>([])
 const batchResult = ref<BatchUpgradeResult[]>([])
 const importResult = ref<GitHubImport | null>(null)
+const manualOpen = ref(false)
+const manualLoading = ref(false)
+const manual = ref<PackageDownloadLink | null>(null)
 const uploadRef = ref<UploadInstance>()
 const tableRef = ref<TableInstance>()
 let appliedQuery = false
@@ -166,6 +169,53 @@ function uploadPackage() {
     .finally(() => (uploading.value = false))
 }
 
+function openManual(row: UpgradePackage) {
+  manual.value = null
+  manualOpen.value = true
+  manualLoading.value = true
+  api
+    .post<PackageDownloadLink>(`/packages/${row.id}/download-link`)
+    .then((res) => {
+      manual.value = res
+    })
+    .catch((e: unknown) => {
+      ElMessage.error(errMsg(e))
+      manualOpen.value = false
+    })
+    .finally(() => {
+      manualLoading.value = false
+    })
+}
+
+function copyText(text: string) {
+  const done = () => ElMessage.success('已复制')
+  const fail = () => ElMessage.error('复制失败')
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => (copyByTextarea(text) ? done() : fail()))
+    return
+  }
+  if (copyByTextarea(text)) done()
+  else fail()
+}
+
+function copyByTextarea(text: string): boolean {
+  const el = document.createElement('textarea')
+  el.value = text
+  el.setAttribute('readonly', '')
+  el.style.position = 'fixed'
+  el.style.left = '-9999px'
+  document.body.appendChild(el)
+  el.select()
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  document.body.removeChild(el)
+  return ok
+}
+
 function removePackage(row: UpgradePackage) {
   ElMessageBox.confirm(`删除 ${row.version}（${row.arch}）？已被升级记录引用的包无法删除。`, '删除升级包', {
     type: 'warning',
@@ -298,6 +348,9 @@ onUnmounted(() => window.clearInterval(timer))
         <h2>升级包</h2>
         <el-button :loading="loading" @click="load">刷新</el-button>
       </div>
+      <p class="pg-muted">
+        远程升级不可用时，点「下载」复制链接或命令，再到目标机器上执行。链接 1 小时内有效，最多下载 3 次。
+      </p>
       <el-table v-loading="loading" :data="packages" row-key="id" empty-text="还没有升级包">
         <el-table-column label="版本" prop="version" width="140" />
         <el-table-column label="架构" prop="arch" width="100" />
@@ -314,8 +367,9 @@ onUnmounted(() => window.clearInterval(timer))
         <el-table-column label="上传时间" width="170">
           <template #default="{ row }: { row: UpgradePackage }">{{ fmtTime(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="80" fixed="right">
+        <el-table-column label="操作" width="140" fixed="right">
           <template #default="{ row }: { row: UpgradePackage }">
+            <el-button link type="primary" @click="openManual(row)">下载</el-button>
             <el-button link type="danger" @click="removePackage(row)">删除</el-button>
           </template>
         </el-table-column>
@@ -421,6 +475,26 @@ onUnmounted(() => window.clearInterval(timer))
         </el-table-column>
       </el-table>
     </el-card>
+
+    <el-dialog v-model="manualOpen" title="手动下载" width="640">
+      <div v-loading="manualLoading">
+        <p class="pg-muted">
+          复制链接，或复制下面的命令到目标机器上执行。命令会下载文件、校验 SHA-256，然后运行
+          <span class="pg-mono">./portguard.new --version</span>。版本正确后，用这个文件替换正在运行的 portguard 并重启服务。
+        </p>
+        <template v-if="manual">
+          <p class="pg-muted">{{ manual.version }} · {{ manual.arch }} · {{ fmtTime(manual.expires_at) }} 前有效</p>
+          <el-input :model-value="manual.url" readonly />
+          <div class="pg-manual-actions">
+            <el-button @click="copyText(manual.url)">复制链接</el-button>
+          </div>
+          <el-input :model-value="manual.command" type="textarea" :rows="4" readonly class="pg-manual-cmd" />
+          <div class="pg-manual-actions">
+            <el-button type="primary" @click="copyText(manual.command)">复制命令</el-button>
+          </div>
+        </template>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -430,5 +504,13 @@ onUnmounted(() => window.clearInterval(timer))
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
+}
+.pg-manual-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: 8px 0 12px;
+}
+.pg-manual-cmd :deep(.el-textarea__inner) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 </style>

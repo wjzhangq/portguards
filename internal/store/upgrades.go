@@ -4,13 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/wjzhangq/portguards/internal/token"
 )
 
 // maxUpgradeDownloads is the download limit for one token (protocol.md 8.6).
@@ -283,14 +280,11 @@ func (s *Store) PackageSHAInUse(ctx context.Context, sha string) (bool, error) {
 // The raw token is 32 random bytes, base64url-encoded (protocol.md 8.6).
 // Only its hash is stored.
 func (s *Store) CreateDownloadToken(ctx context.Context, upgradeID, clientID string, expiresAt time.Time) (string, error) {
-	var buf [32]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return "", fmt.Errorf("download token: %w", err)
+	raw, hash, err := newDownloadToken()
+	if err != nil {
+		return "", err
 	}
-	raw := base64.RawURLEncoding.EncodeToString(buf[:])
-	hash := token.Hash(raw)
-
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO download_tokens (hash, upgrade_id, client_id, expires_at, downloads)
+	_, err = s.DB.ExecContext(ctx, `INSERT INTO download_tokens (hash, upgrade_id, client_id, expires_at, downloads)
 		VALUES (?, ?, ?, ?, 0)`, hash, upgradeID, clientID, expiresAt.Unix())
 	if err != nil {
 		return "", err
