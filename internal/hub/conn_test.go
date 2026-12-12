@@ -48,7 +48,7 @@ func TestRateLimitExceeded(t *testing.T) {
 		t.Fatal(err)
 	}
 	if code != 1008 {
-		t.Fatalf("close code %d, want 1008", code)
+		t.Fatalf("close code %d, want 1008 (%v)", code, a.ReadErr())
 	}
 }
 

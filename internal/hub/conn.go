@@ -103,12 +103,14 @@ func (c *Conn) Ready() bool      { return c.ready.Load() }
 func (c *Conn) Remote() string   { return c.remote }
 
 // closeWith closes the connection once with the given code.
+// The handshake runs before cancel. Cancelling the context passed to
+// Read/Write makes the websocket library drop TCP with no status code, and a
+// TCP close that still has unread client bytes is a RST, so the peer sees
+// close code 0.
 func (c *Conn) closeWith(code websocket.StatusCode, reason string) {
 	c.closeOnce.Do(func() {
-		go func() {
-			c.ws.Close(code, reason)
-			c.cancel()
-		}()
+		_ = c.ws.Close(code, reason)
+		c.cancel()
 	})
 }
 

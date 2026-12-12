@@ -16,11 +16,12 @@ import (
 
 // Agent is one fake client connection.
 type Agent struct {
-	WS    *websocket.Conn
-	seq   atomic.Int64
-	in    chan Msg
-	done  chan struct{}
-	close websocket.CloseError
+	WS      *websocket.Conn
+	seq     atomic.Int64
+	in      chan Msg
+	done    chan struct{}
+	close   websocket.CloseError
+	readErr error
 }
 
 // Msg is a received envelope.
@@ -56,6 +57,7 @@ func (a *Agent) readLoop() {
 	for {
 		_, b, err := a.WS.Read(context.Background())
 		if err != nil {
+			a.readErr = err
 			errors.As(err, &a.close)
 			return
 		}
@@ -112,6 +114,9 @@ func (a *Agent) Expect(typ string, timeout time.Duration) (Msg, error) {
 	}
 	return m, nil
 }
+
+// ReadErr is the error that ended the read loop, if the connection closed.
+func (a *Agent) ReadErr() error { return a.readErr }
 
 // Closed waits for the connection to close and returns the close code.
 func (a *Agent) Closed(timeout time.Duration) (websocket.StatusCode, error) {
