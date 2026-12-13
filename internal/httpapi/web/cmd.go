@@ -27,6 +27,8 @@ func hubErr(err error) error {
 		return errf(http.StatusGatewayTimeout, "timeout", "客户端未在规定时间内应答，已下发 sync 对齐状态")
 	case errors.Is(err, hub.ErrNoPolicy):
 		return errf(http.StatusConflict, "no_policy", "客户端尚未上传本地策略")
+	case errors.Is(err, hub.ErrUnsupportedCommand):
+		return errf(http.StatusConflict, "unsupported_command", "客户端不接受该指令")
 	}
 	return err
 }

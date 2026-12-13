@@ -17,6 +17,7 @@ var clientUpdatable = map[string]bool{
 	"capabilities": true, "protected_ports": true, "remote_addr": true, "remark": true,
 	"self_service": true, "policy": true, "revision": true, "applied_revision": true, "acked_seq": true,
 	"sync_error": true, "alert": true, "last_seen_at": true, "has_policy": true, "offline_reason": true,
+	"commands": true,
 }
 
 // UpdateClient rewrites every mutable column of c.

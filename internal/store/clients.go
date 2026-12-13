@@ -46,25 +46,31 @@ type Client struct {
 	OfflineReason   string          `json:"offline_reason"`
 	CreatedAt       time.Time       `json:"created_at"`
 	LastSeenAt      time.Time       `json:"last_seen_at"`
+	// Commands is the last hello.commands array. Nil means the field was absent.
+	Commands json.RawMessage `json:"commands"`
 }
 
 const clientCols = `id, mac, approval, approved_by, approved_at, client_ip, machine_id, hostname, agent_version, arch,
 	kernel, interfaces, capabilities, protected_ports, remote_addr, remark, self_service, policy, has_policy,
 	revision, applied_revision, acked_seq, ssh_acked_seq, ssh_dropped, sync_error, alert, offline_reason,
-	created_at, last_seen_at`
+	created_at, last_seen_at, commands`
 
 func scanClient(r scanner) (*Client, error) {
 	var c Client
 	var ifs, caps, pp, pol string
 	var created int64
 	var approved, seen sql.NullInt64
+	var commands sql.NullString
 	if err := r.Scan(&c.ID, &c.MAC, &c.Approval, &c.ApprovedBy, &approved, &c.ClientIP, &c.MachineID, &c.Hostname,
 		&c.AgentVersion, &c.Arch, &c.Kernel, &ifs, &caps, &pp, &c.RemoteAddr, &c.Remark, &c.SelfService, &pol, &c.HasPolicy,
 		&c.Revision, &c.AppliedRevision, &c.AckedSeq, &c.SSHAckedSeq, &c.SSHDropped, &c.SyncError, &c.Alert,
-		&c.OfflineReason, &created, &seen); err != nil {
+		&c.OfflineReason, &created, &seen, &commands); err != nil {
 		return nil, mapErr(err)
 	}
 	c.Interfaces, c.Capabilities, c.ProtectedPorts, c.Policy = []byte(ifs), []byte(caps), []byte(pp), []byte(pol)
+	if commands.Valid {
+		c.Commands = json.RawMessage(commands.String)
+	}
 	c.ApprovedAt, c.CreatedAt, c.LastSeenAt = tn(approved), ut(created), tn(seen)
 	return &c, nil
 }
@@ -101,7 +107,7 @@ func (s *Store) CreateClient(ctx context.Context, c *Client) error {
 		c.Approval = ApprovalPending
 	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO clients (`+clientCols+`)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, c.args()...)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, c.args()...)
 	return mapErr(err)
 }
 
@@ -111,5 +117,13 @@ func (c *Client) args() []any {
 		c.AgentVersion, c.Arch, c.Kernel, orJSON(c.Interfaces, "[]"), orJSON(c.Capabilities, "{}"),
 		orJSON(c.ProtectedPorts, "[]"), c.RemoteAddr, c.Remark, b2i(c.SelfService), orJSON(c.Policy, "{}"),
 		b2i(c.HasPolicy), c.Revision, c.AppliedRevision, c.AckedSeq, c.SSHAckedSeq, c.SSHDropped, c.SyncError,
-		c.Alert, c.OfflineReason, c.CreatedAt.Unix(), nt(c.LastSeenAt)}
+		c.Alert, c.OfflineReason, c.CreatedAt.Unix(), nt(c.LastSeenAt), commandsArg(c.Commands)}
+}
+
+// commandsArg stores NULL when hello omitted commands.
+func commandsArg(b json.RawMessage) any {
+	if len(b) == 0 {
+		return nil
+	}
+	return string(b)
 }

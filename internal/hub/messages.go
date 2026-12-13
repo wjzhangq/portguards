@@ -48,6 +48,9 @@ type Hello struct {
 	Capabilities   json.RawMessage `json:"capabilities"`
 	ProtectedPorts []int           `json:"protected_ports"`
 	Arch           string          `json:"arch,omitempty"`
+	// Commands is nil when hello omitted the field (baseline set). An empty
+	// slice means the client accepts no remote commands.
+	Commands *[]string `json:"commands"`
 }
 
 // upgradeCmd is a cmd whose command is upgrade (protocol.md 8.6).

@@ -75,6 +75,20 @@ func TestClients(t *testing.T) {
 	if again, _ = s.ClientByID(ctx, c.ID); !again.HasPolicy || again.Revision != 50 {
 		t.Fatalf("fields update: %+v", again)
 	}
+	again.Commands = []byte(`["proc_find"]`)
+	if err := s.UpdateClient(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ = s.ClientByID(ctx, c.ID); string(again.Commands) != `["proc_find"]` {
+		t.Fatalf("commands: %s", again.Commands)
+	}
+	again.Commands = nil
+	if err := s.UpdateClient(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ = s.ClientByID(ctx, c.ID); len(again.Commands) != 0 {
+		t.Fatalf("commands not cleared: %s", again.Commands)
+	}
 	if err := s.UpdateClientFields(ctx, c.ID, Fields{"id": "x"}); err == nil {
 		t.Fatal("id must not be updatable")
 	}

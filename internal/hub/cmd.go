@@ -125,6 +125,9 @@ func (h *Hub) storeOffline(ctx context.Context, row *store.Client, before, next 
 // sendCmd delivers a mutating command; resync reports whether a sync must follow.
 func (h *Hub) sendCmd(ctx context.Context, c *Conn, row *store.Client, before, next policy.Policy,
 	operator string, req policy.Request) (Outcome, bool, error) {
+	if !c.hello.Supports(req.Cmd) {
+		return Outcome{}, false, ErrUnsupportedCommand
+	}
 	rev := row.Revision + 1
 	reply, err := c.request("cmd", cmdMsg{Cmd: req.Cmd, Revision: rev, Operator: operator, Args: req.ArgsMap()})
 	if err != nil {
@@ -160,6 +163,9 @@ func (h *Hub) query(ctx context.Context, clientID, operator string, req policy.R
 	c := h.conn(clientID)
 	if c == nil {
 		return Outcome{}, ErrOffline
+	}
+	if !c.hello.Supports(req.Cmd) {
+		return Outcome{}, ErrUnsupportedCommand
 	}
 	unlock, err := h.lock(ctx, clientID)
 	if err != nil {

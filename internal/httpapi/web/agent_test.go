@@ -19,6 +19,10 @@ func (r rawMsg) MarshalJSON() ([]byte, error) { return []byte(r), nil }
 // dialAgent connects a fake client and sends hello for ip (MAC derived
 // from ip).
 func (e *env) dialAgent(ip, machine string, caps map[string]any) *hubtest.Agent {
+	return e.dialAgentExtra(ip, machine, caps, nil)
+}
+
+func (e *env) dialAgentExtra(ip, machine string, caps map[string]any, extra map[string]any) *hubtest.Agent {
 	t := e.t
 	t.Helper()
 	url := "ws" + strings.TrimPrefix(e.srv.URL, "http") + "/ws"
@@ -30,9 +34,13 @@ func (e *env) dialAgent(ip, machine string, caps map[string]any) *hubtest.Agent 
 	if caps == nil {
 		caps = map[string]any{"sampling": true, "rule_hits": true}
 	}
-	a.Send("hello", map[string]any{"protocol": 1, "hostname": "host-" + ip, "mac": hubtest.MAC(ip), "client_ip": ip,
+	hello := map[string]any{"protocol": 1, "hostname": "host-" + ip, "mac": hubtest.MAC(ip), "client_ip": ip,
 		"machine_id": machine, "boot_id": "b1", "revision": 1, "last_seq": 0, "capabilities": caps,
-		"protected_ports": []int{22}})
+		"protected_ports": []int{22}}
+	for k, v := range extra {
+		hello[k] = v
+	}
+	a.Send("hello", hello)
 	return a
 }
 
@@ -49,9 +57,13 @@ func pendingID(t tester, a *hubtest.Agent) string {
 // agent connects a fake client for ip, gets it approved, completes the
 // snapshot handshake and returns it with its client id.
 func (e *env) agent(ip, machine string, caps map[string]any) (*hubtest.Agent, string) {
+	return e.agentExtra(ip, machine, caps, nil)
+}
+
+func (e *env) agentExtra(ip, machine string, caps map[string]any, extra map[string]any) (*hubtest.Agent, string) {
 	t := e.t
 	t.Helper()
-	a := e.dialAgent(ip, machine, caps)
+	a := e.dialAgentExtra(ip, machine, caps, extra)
 	if _, err := e.deps.Hub.SetApproval(context.Background(), pendingID(t, a), "admin", hub.ActionApprove); err != nil {
 		t.Fatal(err)
 	}

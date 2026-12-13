@@ -101,6 +101,7 @@ func (s *Server) routes() {
 	s.route("GET /api/web/clients/{id}/egress-events", admin, s.egressEvents)
 	s.route("GET /api/web/egress-events", admin, s.listEgress)
 	s.route("GET /api/web/audit", admin, s.listAudit)
+	s.route("POST /api/web/proc-find", admin, s.procFind)
 
 	s.route("GET /api/web/api-tokens", admin, s.listAPITokens)
 	s.route("POST /api/web/api-tokens", admin, s.createAPIToken)

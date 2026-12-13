@@ -431,3 +431,39 @@ export interface AuditPage {
   total: number
   items: AuditEntry[] | null
 }
+
+export interface ProcHit {
+  pid: number
+  ppid: number
+  name: string
+  cmdline: string
+  container: string | null
+  start_time: string
+}
+
+export interface ProcNameResult {
+  name: string
+  installed: 'yes' | 'unknown'
+  running: boolean
+  truncated: boolean
+  uptime_secs?: number
+  start_time?: string
+  procs: ProcHit[]
+}
+
+export interface ProcMachine {
+  client_id: string
+  hostname: string
+  remark: string
+  client_ip: string
+  mac: string
+  online: boolean
+  status: 'ok' | 'offline' | 'unsupported' | 'error'
+  error?: string
+  results?: ProcNameResult[]
+}
+
+export interface ProcFindReport {
+  names: string[]
+  machines: ProcMachine[]
+}

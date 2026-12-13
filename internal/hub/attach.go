@@ -171,6 +171,7 @@ func fillFromHello(row *store.Client, c *Conn, now time.Time) {
 	row.AgentVersion, row.Arch, row.Kernel = hl.AgentVersion, hl.Arch, hl.Kernel
 	row.Interfaces = orRaw(hl.Interfaces, "[]")
 	row.Capabilities = orRaw(hl.Capabilities, "{}")
+	row.Commands = encodeCommands(hl.Commands)
 	pp, _ := json.Marshal(nonNil(hl.ProtectedPorts))
 	row.ProtectedPorts = pp
 	row.RemoteAddr = c.remote

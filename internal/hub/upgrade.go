@@ -68,6 +68,9 @@ func (h *Hub) upgradeLocked(ctx context.Context, clientID string, pkg *store.Upg
 	if c != nil {
 		arch, caps, version = c.hello.Arch, c.hello.Capabilities, c.hello.AgentVersion
 	}
+	if !SupportsCommand(liveCommands(c, row.Commands), "upgrade") {
+		return nil, ErrUpgradeUnsupported
+	}
 	if err := checkUpgradeTarget(arch, caps, version, pkg, force); err != nil {
 		return nil, err
 	}
@@ -291,10 +294,17 @@ func (h *Hub) packageArch(ctx context.Context, id int64) string {
 }
 
 func (h *Hub) rejectUpgradeTarget(ctx context.Context, c *Conn, up *store.Upgrade, pkg *store.UpgradePackage) error {
+	if !c.hello.Supports("upgrade") {
+		return h.failUpgradeTarget(ctx, up, ErrUpgradeUnsupported)
+	}
 	err := checkUpgradeTarget(c.hello.Arch, c.hello.Capabilities, c.hello.AgentVersion, pkg, up.Forced)
 	if err == nil {
 		return nil
 	}
+	return h.failUpgradeTarget(ctx, up, err)
+}
+
+func (h *Hub) failUpgradeTarget(ctx context.Context, up *store.Upgrade, err error) error {
 	if ferr := h.finishUpgrade(ctx, up, store.UpgradeFailed, "rejected", err.Error(), false); ferr != nil {
 		return ferr
 	}
