@@ -315,6 +315,23 @@ export interface EgressEventRow {
   duration: number
   ts: string
   received_at: string
+  client_id?: string
+  hostname?: string
+  remark?: string
+  client_ip?: string
+}
+
+/** Long connections to one machine, destination IP and port, with durations added. */
+export interface LongConnGroup {
+  client_id: string
+  hostname: string
+  remark: string
+  client_ip: string
+  dst: string
+  dport: number
+  duration: number
+  count: number
+  ts: string
 }
 
 export interface EgressEventsPage {
@@ -322,6 +339,7 @@ export interface EgressEventsPage {
   dropped: number
   dropped_at: string | null
   events: EgressEventRow[] | null
+  groups?: LongConnGroup[] | null
 }
 
 export interface UpgradePackage {

@@ -1,52 +1,114 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, errMsg } from '@/api'
 import { fmtTime } from '@/format'
-import type { EgressEventRow, EgressEventsPage, EgressKind } from '@/types'
+import type { ClientView, EgressEventRow, EgressEventsPage, EgressKind, LongConnGroup } from '@/types'
+import { clientLabel } from './clientLabel'
 
-const props = defineProps<{ clientId: string; approved: boolean; disabled: boolean }>()
+const props = withDefaults(defineProps<{ clientId?: string; approved?: boolean; disabled?: boolean }>(), {
+  clientId: '',
+  approved: true,
+  disabled: false,
+})
 
-const rows = ref<EgressEventRow[]>([])
+const events = ref<EgressEventRow[]>([])
+const groups = ref<LongConnGroup[]>([])
+const machines = ref<ClientView[]>([])
 const loading = ref(false)
 const dropped = ref(0)
 const droppedAt = ref<string | null>(null)
+const machineId = ref('')
 const q = reactive({
   kind: '' as '' | EgressKind,
   dst: '',
   range: null as [Date, Date] | null,
 })
-const page = reactive({ current: 1, size: 50, total: 0 })
+const appliedKind = ref<'' | EgressKind>('')
+const longPage = reactive({ current: 1, size: 50, total: 0 })
+const sshPage = reactive({ current: 1, size: 50, total: 0 })
 
-const kindText: Record<EgressKind, string> = {
-  ssh_brute_force: 'SSH 爆破',
-  long_conn: '长连接',
+const showMachine = computed(() => !props.clientId)
+const showLong = computed(() => appliedKind.value !== 'ssh_brute_force')
+const showSsh = computed(() => appliedKind.value !== 'long_conn')
+const showBoth = computed(() => showLong.value && showSsh.value)
+
+function path() {
+  if (!props.clientId) return '/egress-events'
+  return `/clients/${encodeURIComponent(props.clientId)}/egress-events`
+}
+
+function clientHref(id: string) {
+  return '/admin/clients/' + encodeURIComponent(id) + '?tab=egress'
+}
+
+function query(kind: string, page: { current: number; size: number }) {
+  return {
+    kind,
+    client_id: props.clientId ? undefined : machineId.value,
+    dst: q.dst.trim(),
+    from: q.range?.[0].toISOString(),
+    to: q.range?.[1].toISOString(),
+    limit: page.size,
+    offset: (page.current - 1) * page.size,
+  }
+}
+
+function noteDropped(r: EgressEventsPage) {
+  if (!props.clientId) return
+  dropped.value = r.dropped
+  droppedAt.value = r.dropped_at
+}
+
+function loadLong() {
+  return api.get<EgressEventsPage>(path(), query('long_conn', longPage)).then((r) => {
+    groups.value = r.groups ?? []
+    longPage.total = r.total
+    noteDropped(r)
+  })
+}
+
+function loadSsh() {
+  return api.get<EgressEventsPage>(path(), query('ssh_brute_force', sshPage)).then((r) => {
+    events.value = r.events ?? []
+    sshPage.total = r.total
+    noteDropped(r)
+  })
 }
 
 function load() {
   loading.value = true
-  api
-    .get<EgressEventsPage>(`/clients/${encodeURIComponent(props.clientId)}/egress-events`, {
-      kind: q.kind,
-      dst: q.dst.trim(),
-      from: q.range?.[0].toISOString(),
-      to: q.range?.[1].toISOString(),
-      limit: page.size,
-      offset: (page.current - 1) * page.size,
-    })
-    .then((r) => {
-      rows.value = r.events ?? []
-      page.total = r.total
-      dropped.value = r.dropped
-      droppedAt.value = r.dropped_at
-    })
+  const jobs: Promise<void>[] = []
+  if (showLong.value) jobs.push(loadLong())
+  if (showSsh.value) jobs.push(loadSsh())
+  Promise.all(jobs)
     .catch((e) => ElMessage.error(errMsg(e)))
     .finally(() => (loading.value = false))
 }
 
 function search() {
-  page.current = 1
+  appliedKind.value = q.kind
+  longPage.current = 1
+  sshPage.current = 1
   load()
+}
+
+function firstLong() {
+  longPage.current = 1
+  load()
+}
+
+function firstSsh() {
+  sshPage.current = 1
+  load()
+}
+
+function loadMachines() {
+  if (props.clientId) return
+  api
+    .get<ClientView[] | null>('/clients')
+    .then((r) => (machines.value = r ?? []))
+    .catch((e) => ElMessage.error(errMsg(e)))
 }
 
 function fmtDuration(secs: number): string {
@@ -65,11 +127,14 @@ function detail(row: EgressEventRow): string {
   return fmtDuration(row.duration)
 }
 
-onMounted(load)
+onMounted(() => {
+  loadMachines()
+  load()
+})
 </script>
 
 <template>
-  <div>
+  <div v-loading="loading">
     <el-alert
       v-if="!approved"
       type="info"
@@ -85,14 +150,17 @@ onMounted(load)
       style="margin-bottom: 12px"
     />
     <el-alert
-      v-if="dropped > 0"
+      v-if="clientId && dropped > 0"
       type="warning"
       :closable="false"
       :title="`最近一个上报周期有 ${dropped} 条告警因本地日志已满被淘汰（${fmtTime(droppedAt)}）`"
       style="margin-bottom: 12px"
     />
-    <p class="pg-muted pg-egress-note">只记录告警，不阻断出站流量。客户端重启后未上报的告警会丢失，序号也会从 1 重新开始。</p>
+    <p class="pg-muted pg-egress-note">只记录告警，不阻断出站流量。长连接按同一台机器的同一目的 IP 和端口合并，时长相加。客户端重启后未上报的告警会丢失。</p>
     <div class="pg-egress-bar">
+      <el-select v-if="showMachine" v-model="machineId" placeholder="全部机器" clearable filterable style="width: 200px">
+        <el-option v-for="c in machines" :key="c.client_id" :label="clientLabel(c)" :value="c.client_id" />
+      </el-select>
       <el-select v-model="q.kind" placeholder="全部类型" clearable style="width: 150px">
         <el-option label="SSH 爆破" value="ssh_brute_force" />
         <el-option label="长连接" value="long_conn" />
@@ -107,32 +175,72 @@ onMounted(load)
       />
       <el-button type="primary" @click="search">查询</el-button>
     </div>
-    <el-table v-loading="loading" :data="rows" size="small" empty-text="暂无对外告警">
-      <el-table-column label="告警时间" width="170">
-        <template #default="{ row }: { row: EgressEventRow }">{{ fmtTime(row.ts) }}</template>
-      </el-table-column>
-      <el-table-column label="类型" width="110">
-        <template #default="{ row }: { row: EgressEventRow }">{{ kindText[row.kind] ?? row.kind }}</template>
-      </el-table-column>
-      <el-table-column label="目的地址" min-width="140">
-        <template #default="{ row }: { row: EgressEventRow }"><span class="pg-mono">{{ row.dst }}</span></template>
-      </el-table-column>
-      <el-table-column label="端口" width="80" prop="dport" />
-      <el-table-column label="详情" min-width="140">
-        <template #default="{ row }: { row: EgressEventRow }">{{ detail(row) }}</template>
-      </el-table-column>
-      <el-table-column label="序号" width="80" prop="seq" />
-    </el-table>
-    <el-pagination
-      v-model:current-page="page.current"
-      v-model:page-size="page.size"
-      :total="page.total"
-      :page-sizes="[50, 100, 200]"
-      layout="total, sizes, prev, pager, next"
-      style="margin-top: 12px; justify-content: flex-end"
-      @current-change="load"
-      @size-change="search"
-    />
+
+    <section v-if="showLong">
+      <h3 v-if="showBoth" class="pg-egress-heading">长连接</h3>
+      <el-table :data="groups" size="small" empty-text="暂无长连接">
+        <el-table-column label="最近告警" width="170">
+          <template #default="{ row }: { row: LongConnGroup }">{{ fmtTime(row.ts) }}</template>
+        </el-table-column>
+        <el-table-column v-if="showMachine" label="机器" min-width="180">
+          <template #default="{ row }: { row: LongConnGroup }">
+            <router-link :to="clientHref(row.client_id)">{{ clientLabel(row) }}</router-link>
+            <div class="pg-mono pg-muted">{{ row.client_ip || '-' }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="目的地址" min-width="140">
+          <template #default="{ row }: { row: LongConnGroup }"><span class="pg-mono">{{ row.dst }}</span></template>
+        </el-table-column>
+        <el-table-column label="端口" width="80" prop="dport" />
+        <el-table-column label="累积时长" min-width="120">
+          <template #default="{ row }: { row: LongConnGroup }">{{ fmtDuration(row.duration) }}</template>
+        </el-table-column>
+        <el-table-column label="次数" width="80" prop="count" />
+      </el-table>
+      <el-pagination
+        v-model:current-page="longPage.current"
+        v-model:page-size="longPage.size"
+        :total="longPage.total"
+        :page-sizes="[50, 100, 200]"
+        layout="total, sizes, prev, pager, next"
+        style="margin-top: 12px; justify-content: flex-end"
+        @current-change="load"
+        @size-change="firstLong"
+      />
+    </section>
+
+    <section v-if="showSsh" :class="{ 'pg-egress-ssh': showBoth }">
+      <h3 v-if="showBoth" class="pg-egress-heading">SSH 爆破</h3>
+      <el-table :data="events" size="small" empty-text="暂无 SSH 爆破">
+        <el-table-column label="告警时间" width="170">
+          <template #default="{ row }: { row: EgressEventRow }">{{ fmtTime(row.ts) }}</template>
+        </el-table-column>
+        <el-table-column v-if="showMachine" label="机器" min-width="180">
+          <template #default="{ row }: { row: EgressEventRow }">
+            <router-link v-if="row.client_id" :to="clientHref(row.client_id)">{{ clientLabel(row) }}</router-link>
+            <div class="pg-mono pg-muted">{{ row.client_ip || '-' }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="目的地址" min-width="140">
+          <template #default="{ row }: { row: EgressEventRow }"><span class="pg-mono">{{ row.dst }}</span></template>
+        </el-table-column>
+        <el-table-column label="端口" width="80" prop="dport" />
+        <el-table-column label="详情" min-width="140">
+          <template #default="{ row }: { row: EgressEventRow }">{{ detail(row) }}</template>
+        </el-table-column>
+        <el-table-column label="序号" width="80" prop="seq" />
+      </el-table>
+      <el-pagination
+        v-model:current-page="sshPage.current"
+        v-model:page-size="sshPage.size"
+        :total="sshPage.total"
+        :page-sizes="[50, 100, 200]"
+        layout="total, sizes, prev, pager, next"
+        style="margin-top: 12px; justify-content: flex-end"
+        @current-change="load"
+        @size-change="firstSsh"
+      />
+    </section>
   </div>
 </template>
 
@@ -145,5 +253,13 @@ onMounted(load)
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 12px;
+}
+.pg-egress-heading {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.pg-egress-ssh {
+  margin-top: 20px;
 }
 </style>

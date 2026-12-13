@@ -91,6 +91,65 @@ func TestEgressOverflowResetsAndPurges(t *testing.T) {
 	}
 }
 
+func TestLongConnGroupsAndFeed(t *testing.T) {
+	s := openTest(t)
+	a := &Client{MAC: "00:16:3e:01:02:21", ClientIP: "10.0.0.21", Hostname: "web-a", Remark: "alias-a", Policy: []byte(`{}`)}
+	b := &Client{MAC: "00:16:3e:01:02:22", ClientIP: "10.0.0.22", Hostname: "web-b", Policy: []byte(`{}`)}
+	if err := s.CreateClient(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateClient(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Unix(1700000000, 0)
+	first := egressEv("long_conn", "198.51.100.10", base)
+	first.Duration = 1000
+	second := egressEv("long_conn", "198.51.100.10", base.Add(2*time.Minute))
+	second.Seq, second.Duration = 2, 2000
+	otherPort := egressEv("long_conn", "198.51.100.10", base.Add(time.Minute))
+	otherPort.Seq, otherPort.DPort, otherPort.Duration = 3, 8443, 50
+	ssh := egressEv("ssh_brute_force", "203.0.113.5", base.Add(3*time.Minute))
+	ssh.Seq = 4
+	if err := s.AddEgressEvents(ctx, a.ID, []EgressEvent{first, second, otherPort, ssh}, 0, base, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	remote := egressEv("long_conn", "198.51.100.10", base.Add(3*time.Minute))
+	remote.Duration = 9
+	if err := s.AddEgressEvents(ctx, b.ID, []EgressEvent{remote}, 0, base, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	groups, total, err := s.QueryLongConns(ctx, "", EgressFilter{})
+	if err != nil || total != 3 || len(groups) != 3 {
+		t.Fatalf("groups: %+v %d %v", groups, total, err)
+	}
+	if groups[0].ClientID != b.ID || groups[0].Duration != 9 || groups[0].Count != 1 || groups[0].Hostname != "web-b" {
+		t.Fatalf("newest: %+v", groups[0])
+	}
+	sum := groups[1]
+	if sum.ClientID != a.ID || sum.DPort != 443 || sum.Duration != 3000 || sum.Count != 2 || sum.Remark != "alias-a" ||
+		sum.ClientIP != "10.0.0.21" || !sum.At.Equal(base.Add(2*time.Minute)) {
+		t.Fatalf("summed: %+v", sum)
+	}
+	if groups[2].DPort != 8443 || groups[2].Duration != 50 {
+		t.Fatalf("other port: %+v", groups[2])
+	}
+	one, total, err := s.QueryLongConns(ctx, a.ID, EgressFilter{Dst: "198.51.100.10", From: base.Add(90 * time.Second), Limit: 1})
+	if err != nil || total != 1 || len(one) != 1 || one[0].Duration != 2000 || one[0].Count != 1 {
+		t.Fatalf("filtered group: %+v %d %v", one, total, err)
+	}
+	page, total, err := s.QueryLongConns(ctx, "", EgressFilter{Limit: 1, Offset: 1})
+	if err != nil || total != 3 || len(page) != 1 || page[0].ClientID != a.ID || page[0].DPort != 443 {
+		t.Fatalf("page: %+v %d %v", page, total, err)
+	}
+	hits, total, err := s.QueryEgressFeed(ctx, a.ID, EgressFilter{Kind: "ssh_brute_force"})
+	if err != nil || total != 1 || len(hits) != 1 || hits[0].Kind != "ssh_brute_force" || hits[0].Hostname != "web-a" || hits[0].ClientID != a.ID {
+		t.Fatalf("feed: %+v %d %v", hits, total, err)
+	}
+	if _, total, _ = s.QueryEgressFeed(ctx, "", EgressFilter{}); total != 5 {
+		t.Fatalf("all hits: %d", total)
+	}
+}
+
 func TestDeleteClientRemovesEgressEvents(t *testing.T) {
 	s := openTest(t)
 	c := &Client{MAC: "00:16:3e:01:02:13", Policy: []byte(`{}`)}

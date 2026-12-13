@@ -18,6 +18,11 @@ const routes: RouteRecordRaw[] = [
     meta: { admin: true, title: '客户端' },
   },
   {
+    path: '/admin/alerts',
+    component: () => import('./views/admin/Alerts.vue'),
+    meta: { admin: true, title: '异常' },
+  },
+  {
     path: '/admin/clients/:id',
     component: () => import('./views/admin/ClientDetail.vue'),
     meta: { admin: true, title: '客户端详情' },

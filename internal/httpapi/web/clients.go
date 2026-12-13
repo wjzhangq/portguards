@@ -21,6 +21,16 @@ type ClientView struct {
 	ApprovedAt          any       `json:"approved_at"`
 }
 
+// attachWarnings copies online policy warnings onto the list view.
+// Ports and process snapshots stay off this payload.
+func attachWarnings(v *ClientView, h *hub.Hub) {
+	live := h.LiveState(v.ID)
+	if live == nil || len(live.Warnings) == 0 {
+		return
+	}
+	v.Live = &hub.Live{Warnings: live.Warnings}
+}
+
 func syncState(c *store.Client) string {
 	switch {
 	case c.SyncError != "":
@@ -65,6 +75,7 @@ func (s *Server) listClients(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 	}
 	for i := range views {
 		views[i].Policy = nil // list stays small; the detail endpoint has it
+		attachWarnings(&views[i], s.Hub)
 	}
 	writeJSON(w, http.StatusOK, views)
 	return nil

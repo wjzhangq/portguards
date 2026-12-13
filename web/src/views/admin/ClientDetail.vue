@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errMsg } from '@/api'
@@ -39,8 +39,8 @@ function load() {
     .then((c) => {
       client.value = c
       remark.value = c.remark
-      if (c.approval !== 'approved') tab.value = 'ssh' // other tabs need synced data
-      else loadOpenCount()
+      if (c.approval === 'approved') loadOpenCount()
+      else if (!guestTabs.includes(tab.value)) tab.value = 'ssh'
     })
     .catch((e) => ElMessage.error(errMsg(e)))
     .finally(() => (loading.value = false))
@@ -92,6 +92,16 @@ function act(action: ApprovalAction) {
   if (c) changeApproval(c, action).then((ok) => ok && load())
 }
 
+const detailTabs = ['ports', 'policy', 'stats', 'samples', 'ssh', 'access', 'egress']
+const guestTabs = ['ssh', 'access', 'egress']
+
+function applyTab(isApproved: boolean) {
+  const q = route.query.tab
+  const open = isApproved ? detailTabs : guestTabs
+  if (typeof q === 'string' && open.includes(q)) tab.value = q
+  else if (!isApproved) tab.value = 'ssh'
+}
+
 const approved = computed(() => client.value?.approval === 'approved')
 const canUpgrade = computed(() => {
   const c = client.value
@@ -122,6 +132,13 @@ function loadOpenCount() {
     .then((r) => (openCount.value = r.open_count))
     .catch(() => (openCount.value = null))
 }
+
+watch(
+  () => [route.query.tab, client.value?.approval] as const,
+  () => {
+    if (client.value) applyTab(client.value.approval === 'approved')
+  },
+)
 
 onMounted(load)
 </script>
