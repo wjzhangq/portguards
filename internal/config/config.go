@@ -63,6 +63,11 @@ type AccessEvents struct {
 	Retention Duration `yaml:"retention"`
 }
 
+// EgressEvents configures storage of outbound anomaly alerts (protocol.md 7.7).
+type EgressEvents struct {
+	Retention Duration `yaml:"retention"`
+}
+
 type Config struct {
 	Listen         string       `yaml:"listen"`
 	Database       string       `yaml:"database"`
@@ -73,6 +78,7 @@ type Config struct {
 	Stats          Stats        `yaml:"stats"`
 	SSHAudit       SSHAudit     `yaml:"ssh_audit"`
 	AccessEvents   AccessEvents `yaml:"access_events"`
+	EgressEvents   EgressEvents `yaml:"egress_events"`
 }
 
 // Default returns a config populated with PRD section 10 defaults.
@@ -99,6 +105,7 @@ func Default() Config {
 		Stats:        Stats{ReportIntervalSecs: 60, Retention: Duration(720 * time.Hour)},
 		SSHAudit:     SSHAudit{Retention: Duration(2160 * time.Hour)},
 		AccessEvents: AccessEvents{Retention: Duration(168 * time.Hour)},
+		EgressEvents: EgressEvents{Retention: Duration(168 * time.Hour)},
 	}
 }
 

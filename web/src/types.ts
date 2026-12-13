@@ -303,6 +303,27 @@ export interface AccessEventsPage {
   events: AccessEventRow[] | null
 }
 
+export type EgressKind = 'ssh_brute_force' | 'long_conn'
+
+export interface EgressEventRow {
+  id: number
+  seq: number
+  kind: EgressKind
+  dst: string
+  dport: number
+  count: number
+  duration: number
+  ts: string
+  received_at: string
+}
+
+export interface EgressEventsPage {
+  total: number
+  dropped: number
+  dropped_at: string | null
+  events: EgressEventRow[] | null
+}
+
 export interface UpgradePackage {
   id: number
   version: string

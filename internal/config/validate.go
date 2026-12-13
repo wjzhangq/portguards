@@ -47,6 +47,7 @@ func (c *Config) Validate() error {
 		"stats.retention":                    c.Stats.Retention,
 		"ssh_audit.retention":                c.SSHAudit.Retention,
 		"access_events.retention":            c.AccessEvents.Retention,
+		"egress_events.retention":            c.EgressEvents.Retention,
 	} {
 		if d <= 0 {
 			add("%s must be positive", name)

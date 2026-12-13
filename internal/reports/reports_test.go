@@ -125,3 +125,20 @@ func TestPurgeAccess(t *testing.T) {
 		t.Fatalf("overflow %d", dropped)
 	}
 }
+
+func TestPurgeEgress(t *testing.T) {
+	h, st, id := setup(t)
+	ctx := context.Background()
+	old := time.Now().Add(-10 * 24 * time.Hour)
+	ev := store.EgressEvent{Seq: 1, Kind: "long_conn", Dst: "198.51.100.10", DPort: 443, Duration: 3600, At: old, ReceivedAt: old}
+	if err := st.AddEgressEvents(ctx, id, []store.EgressEvent{ev}, 3, old, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	h.PurgeEgress(ctx, 7*24*time.Hour)
+	if _, total, _ := st.QueryEgressEvents(ctx, id, store.EgressFilter{}); total != 0 {
+		t.Fatalf("rows %d", total)
+	}
+	if dropped, _, _ := st.EgressOverflow(ctx, id); dropped != 0 {
+		t.Fatalf("overflow %d", dropped)
+	}
+}

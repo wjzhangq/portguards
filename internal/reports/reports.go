@@ -196,12 +196,25 @@ func (h *Handler) PurgeAccess(ctx context.Context, retention time.Duration) {
 	}
 }
 
-// RunPurger purges stats, SSH events and access events hourly until ctx is done.
-func (h *Handler) RunPurger(ctx context.Context, statsRetention, sshRetention, accessRetention time.Duration) {
+// PurgeEgress deletes outbound anomaly alerts received before retention.
+func (h *Handler) PurgeEgress(ctx context.Context, retention time.Duration) {
+	n, err := h.st.PurgeEgressEvents(ctx, h.now().Add(-retention))
+	if err != nil {
+		slog.Error("purge egress events failed", "err", err)
+		return
+	}
+	if n > 0 {
+		slog.Info("purged old egress events", "rows", n)
+	}
+}
+
+// RunPurger purges stats, SSH events, access events and outbound alerts hourly until ctx is done.
+func (h *Handler) RunPurger(ctx context.Context, statsRetention, sshRetention, accessRetention, egressRetention time.Duration) {
 	purge := func() {
 		h.Purge(ctx, statsRetention)
 		h.PurgeSSH(ctx, sshRetention)
 		h.PurgeAccess(ctx, accessRetention)
+		h.PurgeEgress(ctx, egressRetention)
 	}
 	purge()
 	t := time.NewTicker(time.Hour)

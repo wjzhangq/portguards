@@ -238,3 +238,20 @@ type AccessEvents struct {
 	Dropped int64         `json:"dropped"`
 	Events  []AccessEvent `json:"events"`
 }
+
+// EgressEvent is one outbound anomaly alert (protocol.md 7.7).
+type EgressEvent struct {
+	Seq      int64  `json:"seq"`
+	Kind     string `json:"kind"`
+	Dst      string `json:"dst"`
+	DPort    int    `json:"dport"`
+	Count    int64  `json:"count"`
+	Duration int64  `json:"duration"`
+	TS       string `json:"ts"`
+}
+
+// EgressEvents is the body of an egress_events message. There is no reply.
+type EgressEvents struct {
+	Dropped int64         `json:"dropped"`
+	Events  []EgressEvent `json:"events"`
+}

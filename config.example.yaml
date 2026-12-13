@@ -28,3 +28,6 @@ ssh_audit:
 
 access_events:
   retention: 168h                  # keep 7 days of sampled access events
+
+egress_events:
+  retention: 168h                  # keep 7 days of outbound anomaly alerts

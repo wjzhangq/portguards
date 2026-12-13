@@ -324,6 +324,9 @@ stats:
 
 access_events:
   retention: 168h                  # 端口访问采样事件保留 7 天
+
+egress_events:
+  retention: 168h                  # 对外异常告警保留 7 天
 ```
 
 时长用 Go `time.Duration` 格式。配置文件不存放任何 Token。
@@ -345,6 +348,8 @@ access_events:
 | `stats` | `client_id`、`port`、`ts`、`boot_id`、`allowed`、`dropped`、`blacklisted`（原始累计值），按保留期清理 |
 | `access_events` | 端口访问采样：`client_id`、`port`、`kind`、`ip`、`mac`、`samples`、`sample_rate`、`first_seen`、`last_seen`、`received_at`。`samples` 是限速后的采样次数。按 `access_events.retention` 清理 |
 | `access_overflow` | 每个客户端最近一个上报周期因来源已满被丢弃的采样次数 |
+| `egress_events` | 对外异常告警：`client_id`、`seq`、`kind`（`ssh_brute_force` / `long_conn`）、`dst`、`dport`、`count`、`duration`、`at`、`received_at`。`seq` 在客户端重启后从 1 重新计数，不能用来去重。按 `egress_events.retention` 清理 |
+| `egress_overflow` | 每个客户端最近一个上报周期因本地告警日志已满被淘汰的告警数 |
 | `audit_logs` | `id`、`ts`、`actor`（itcode / `system` / `client:<client_ip>`）、`client_id`、`action`、`detail`（JSON）、`ok` |
 
 `clients` 表，一台客户端一行，策略直接存在这一行，不单独建表：
