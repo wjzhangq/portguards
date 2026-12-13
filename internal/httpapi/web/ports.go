@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/wjzhangq/portguards/internal/hub"
 	"github.com/wjzhangq/portguards/internal/policy"
@@ -25,6 +26,10 @@ type PortRow struct {
 	PublicWhitelist int              `json:"public_whitelist"`
 	PublicBlacklist int              `json:"public_blacklist"`
 	Sampling        *policy.Sampling `json:"sampling"`
+	ListenSince     *time.Time       `json:"listen_since"`
+	ClosedAt        *time.Time       `json:"closed_at"`
+	LastAccess      *time.Time       `json:"last_access"`
+	Gone            bool             `json:"gone,omitempty"`
 	Exec            string           `json:"exec,omitempty"`
 	ExecDetail      string           `json:"exec_detail,omitempty"`
 	Procs           []hub.ProcRow    `json:"procs"` // always null: process info is live only
@@ -54,20 +59,31 @@ func (s *Server) listPorts(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 	if perr == nil {
 		exec, public = policy.Execution(p, c.Revision, c.AppliedRevision, policy.ParseObservation(snap))
 	}
+	listens, err := s.Store.PortListens(r.Context(), c.ID)
+	if err != nil {
+		return err
+	}
+	access, err := s.Store.LatestAccessByPort(r.Context(), c.ID)
+	if err != nil {
+		return err
+	}
 	if len(snap) > 0 {
 		var procs json.RawMessage
 		if live := s.Hub.LiveState(c.ID); live != nil {
 			procs = live.Procs
 		}
-		writeJSON(w, http.StatusOK, livePortsBody(snap, procs, exec, public))
+		body := livePortsBody(snap, procs, exec, public)
+		stampLivePorts(body, listens, access)
+		writeJSON(w, http.StatusOK, body)
 		return nil
 	}
 	if perr != nil {
 		return perr
 	}
-	rows := ServerPortRows(p, hub.ClientCtx(c).Protected)
+	rows := withServerListen(ServerPortRows(p, hub.ClientCtx(c).Protected), listens, access)
 	applyExec(rows, exec)
-	writeJSON(w, http.StatusOK, execFields(map[string]any{"source": "server", "revision": c.Revision, "ports": rows}, exec, public))
+	body := execFields(map[string]any{"source": "server", "revision": c.Revision, "ports": rows, "open_count": nil}, exec, public)
+	writeJSON(w, http.StatusOK, body)
 	return nil
 }
 

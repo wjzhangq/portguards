@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errMsg } from '@/api'
 import { fmtTime } from '@/format'
-import type { ClientView } from '@/types'
+import type { ClientView, PortsResult } from '@/types'
 import { approvalText, approvalType, syncText, syncType } from './labels'
 import { changeApproval, type ApprovalAction } from './approval'
 import { clientLabel } from './clientLabel'
@@ -39,6 +39,7 @@ function load() {
       client.value = c
       remark.value = c.remark
       if (c.approval !== 'approved') tab.value = 'ssh' // other tabs need synced data
+      else loadOpenCount()
     })
     .catch((e) => ElMessage.error(errMsg(e)))
     .finally(() => (loading.value = false))
@@ -107,6 +108,15 @@ const accessEventsOff = computed(() => {
 
 const protectedPorts = computed(() => (client.value?.protected_ports ?? []).join(', ') || '-')
 const warnings = computed(() => client.value?.live?.warnings ?? [])
+const openCount = ref<number | null>(null)
+const openCountLabel = computed(() => (openCount.value == null ? '—' : String(openCount.value)))
+
+function loadOpenCount() {
+  api
+    .get<PortsResult>(`${base()}/ports`)
+    .then((r) => (openCount.value = r.open_count))
+    .catch(() => (openCount.value = null))
+}
 
 onMounted(load)
 </script>
@@ -173,6 +183,7 @@ onMounted(load)
         <el-descriptions-item label="内核">{{ client.kernel || '-' }}</el-descriptions-item>
         <el-descriptions-item label="连接地址">{{ client.remote_addr || '-' }}</el-descriptions-item>
         <el-descriptions-item label="受保护端口">{{ protectedPorts }}</el-descriptions-item>
+        <el-descriptions-item v-if="approved" label="开放端口">{{ openCountLabel }}</el-descriptions-item>
         <el-descriptions-item label="首次连接">{{ fmtTime(client.created_at) }}</el-descriptions-item>
         <el-descriptions-item label="最后在线">
           {{ fmtTime(client.last_seen_at) }}

@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, errMsg } from '@/api'
+import { fmtTime } from '@/format'
 import type { Mode, PortExec, PortRow, PortsResult } from '@/types'
 import { runCmd, type CmdArgs } from './command'
 import { execText, execType, modes, modeText } from './labels'
+import PortControls from './PortControls.vue'
 import PortRules from './PortRules.vue'
 import ProcList from './ProcList.vue'
 
@@ -15,24 +17,33 @@ const rows = ref<PortRow[]>([])
 const execution = ref<PortExec[]>([])
 const publicExec = ref<PortExec | null>(null)
 const source = ref<'live' | 'server'>('server')
+const openCount = ref<number | null>(null)
 const procsTruncated = ref(false)
 const loading = ref(false)
 const busyPort = ref<number | null>(null)
 const addForm = reactive<{ port: number | undefined; mode: Mode }>({ port: undefined, mode: 'monitor' })
+
+const openLabel = computed(() => (openCount.value == null ? '—' : String(openCount.value)))
 
 function load() {
   loading.value = true
   api
     .get<PortsResult>(`/clients/${encodeURIComponent(props.clientId)}/ports`)
     .then((r) => {
-      rows.value = (r.ports ?? []).slice().sort((a, b) => a.port - b.port)
+      rows.value = (r.ports ?? []).slice().sort(byListen)
       execution.value = r.execution ?? []
       publicExec.value = r.public_execution ?? null
       source.value = r.source
+      openCount.value = r.open_count
       procsTruncated.value = !!r.procs_truncated
     })
     .catch((e) => ElMessage.error(errMsg(e)))
     .finally(() => (loading.value = false))
+}
+
+function byListen(a: PortRow, b: PortRow): number {
+  const rank = (r: PortRow) => (r.open === true ? 0 : 1)
+  return rank(a) - rank(b) || a.port - b.port
 }
 
 function send(port: number, cmd: string, args: CmdArgs) {
@@ -44,12 +55,6 @@ function send(port: number, cmd: string, args: CmdArgs) {
   })
 }
 
-const setMode = (r: PortRow, mode: Mode) => send(r.port, 'set_mode', { mode })
-const setMacOnly = (r: PortRow, on: boolean) => send(r.port, 'set_mac_only', { on })
-const setSampling = (r: PortRow, on: boolean) => send(r.port, on ? 'sample_enable' : 'sample_disable', {})
-const setRate = (r: PortRow, rate: number) => send(r.port, 'sample_rate', { rate })
-const clearSamples = (r: PortRow) => send(r.port, 'sample_clear', {})
-
 function addPort() {
   const p = addForm.port
   if (!p || p < 1 || p > 65535) {
@@ -58,6 +63,11 @@ function addPort() {
   }
   send(p, 'set_mode', { mode: addForm.mode })
   addForm.port = undefined
+}
+
+function reload() {
+  emit('changed')
+  load()
 }
 
 function execSummary(): string {
@@ -78,6 +88,10 @@ function proto(r: PortRow): string {
   return p.length ? p.join('/') : '-'
 }
 
+function rowClass({ row }: { row: PortRow }): string {
+  return row.open === false ? 'pg-port-closed' : ''
+}
+
 defineExpose({ load })
 onMounted(load)
 </script>
@@ -86,6 +100,7 @@ onMounted(load)
   <div>
     <div class="pg-port-bar">
       <span class="pg-muted">
+        <strong class="pg-open-count">开放端口 {{ openLabel }}</strong>
         数据来源：{{ source === 'live' ? '客户端实时上报' : '服务端策略（客户端离线）' }}
         <span v-if="execSummary()"> · {{ execSummary() }}</span>
         <el-tag v-if="procsTruncated" size="small" type="warning" style="margin-left: 8px">进程列表已截断</el-tag>
@@ -95,14 +110,15 @@ onMounted(load)
         <el-select v-model="addForm.mode" style="width: 200px">
           <el-option v-for="m in modes" :key="m" :label="modeText[m]" :value="m" />
         </el-select>
-        <el-button type="primary" @click="addPort">配置端口</el-button>
+        <el-button type="primary" :disabled="busyPort !== null" @click="addPort">配置端口</el-button>
         <el-button :loading="loading" @click="load">刷新</el-button>
       </div>
     </div>
-    <el-table v-loading="loading" :data="rows" row-key="port" size="small" empty-text="暂无端口">
+    <el-table v-loading="loading" :data="rows" row-key="port" size="small" empty-text="暂无端口" :row-class-name="rowClass">
       <el-table-column type="expand">
         <template #default="{ row }: { row: PortRow }">
-          <PortRules :client-id="clientId" :port="row.port" :mode="row.mode" @changed="load(); emit('changed')" />
+          <PortControls :client-id="clientId" :row="row" @changed="reload" />
+          <PortRules v-if="!row.gone && row.mode" :client-id="clientId" :port="row.port" :mode="row.mode" @changed="reload" />
         </template>
       </el-table-column>
       <el-table-column label="端口" width="110">
@@ -114,36 +130,26 @@ onMounted(load)
       <el-table-column label="协议" width="90">
         <template #default="{ row }: { row: PortRow }">{{ proto(row) }}</template>
       </el-table-column>
-      <el-table-column label="监听" width="70">
+      <el-table-column label="监听" width="90">
         <template #default="{ row }: { row: PortRow }">
-          {{ row.open === true ? '是' : row.open === false ? '否' : '-' }}
+          <el-tag v-if="row.open === true" size="small" type="success">监听中</el-tag>
+          <el-tag v-else-if="row.open === false" size="small" type="info">未监听</el-tag>
+          <span v-else class="pg-muted">-</span>
         </template>
       </el-table-column>
-      <el-table-column label="进程" min-width="220">
+      <el-table-column label="进程" min-width="180">
         <template #default="{ row }: { row: PortRow }">
           <ProcList :procs="row.procs" />
         </template>
       </el-table-column>
-      <el-table-column label="模式" width="210">
+      <el-table-column label="模式" width="160">
         <template #default="{ row }: { row: PortRow }">
-          <el-select
-            :model-value="row.mode"
-            size="small"
-            :disabled="busyPort === row.port"
-            @update:model-value="(m: Mode) => setMode(row, m)"
-          >
-            <el-option
-              v-for="m in modes"
-              :key="m"
-              :label="modeText[m]"
-              :value="m"
-              :disabled="m === 'deny' && row.protected"
-            />
-          </el-select>
-          <span v-if="!row.configured" class="pg-muted" style="margin-left: 4px">默认</span>
+          <span v-if="row.mode">{{ modeText[row.mode] }}</span>
+          <span v-else class="pg-muted">-</span>
+          <span v-if="row.mode && !row.configured" class="pg-muted" style="margin-left: 4px">默认</span>
         </template>
       </el-table-column>
-      <el-table-column label="执行" width="110">
+      <el-table-column label="执行" width="90">
         <template #default="{ row }: { row: PortRow }">
           <el-tooltip v-if="row.exec" :content="row.exec_detail || execText[row.exec]" placement="top" :disabled="!row.exec_detail">
             <el-tag size="small" :type="execType[row.exec]">{{ execText[row.exec] }}</el-tag>
@@ -151,19 +157,7 @@ onMounted(load)
           <span v-else class="pg-muted">-</span>
         </template>
       </el-table-column>
-      <el-table-column label="仅 MAC" width="80">
-        <template #default="{ row }: { row: PortRow }">
-          <el-switch
-            v-if="row.mode === 'deny'"
-            :model-value="row.mac_only"
-            size="small"
-            :disabled="busyPort === row.port"
-            @change="(v: string | number | boolean) => setMacOnly(row, !!v)"
-          />
-          <span v-else class="pg-muted">-</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="名单" width="150">
+      <el-table-column label="名单" width="130">
         <template #default="{ row }: { row: PortRow }">
           <div class="pg-lists">
             <span v-if="row.mode === 'deny'">白 {{ row.whitelist }}</span>
@@ -177,28 +171,19 @@ onMounted(load)
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="采样" min-width="240">
-        <template #default="{ row }: { row: PortRow }">
-          <div v-if="row.mode === 'monitor'" class="pg-sampling">
-            <el-switch
-              :model-value="!!row.sampling?.enabled"
-              size="small"
-              :disabled="busyPort === row.port"
-              @change="(v: string | number | boolean) => setSampling(row, !!v)"
-            />
-            <el-input-number
-              :model-value="row.sampling?.rate ?? 0"
-              :min="0"
-              size="small"
-              controls-position="right"
-              style="width: 100px"
-              title="采样率"
-              @change="(v: number | undefined) => v !== undefined && setRate(row, v)"
-            />
-            <el-button link size="small" @click="clearSamples(row)">清空</el-button>
-          </div>
-          <span v-else class="pg-muted">-</span>
+      <el-table-column label="开始监听" width="170">
+        <template #default="{ row }: { row: PortRow }">{{ fmtTime(row.listen_since) }}</template>
+      </el-table-column>
+      <el-table-column label="下线时间" width="170">
+        <template #default="{ row }: { row: PortRow }">{{ fmtTime(row.closed_at) }}</template>
+      </el-table-column>
+      <el-table-column width="170">
+        <template #header>
+          <el-tooltip content="最近一次连接尝试，放行和拒绝都算，用来判断端口是否还在被访问。旧客户端没有该字段时，用采样事件里最晚的时间（含白名单未命中和黑名单丢弃）；放行模式下未被采样的普通访问不在其中。" placement="top">
+            <span>最近访问</span>
+          </el-tooltip>
         </template>
+        <template #default="{ row }: { row: PortRow }">{{ fmtTime(row.last_access) }}</template>
       </el-table-column>
     </el-table>
   </div>
@@ -213,10 +198,9 @@ onMounted(load)
   gap: 8px;
   flex-wrap: wrap;
 }
-.pg-sampling {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.pg-open-count {
+  margin-right: 8px;
+  color: var(--el-text-color-primary);
 }
 .pg-lists {
   display: flex;
@@ -226,5 +210,11 @@ onMounted(load)
 .pg-public {
   font-size: 12px;
   width: fit-content;
+}
+:deep(.pg-port-closed) {
+  --el-table-tr-bg-color: var(--el-fill-color);
+}
+:deep(.pg-port-closed td.el-table__cell) {
+  color: var(--el-text-color-secondary);
 }
 </style>

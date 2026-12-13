@@ -78,6 +78,7 @@ func (s *Server) routes() {
 	s.route("DELETE /api/web/clients/{id}", admin, s.deleteClient)
 	s.route("GET /api/web/clients/{id}/ports", admin, s.listPorts)
 	s.route("GET /api/web/clients/{id}/ports/{port}", admin, s.getPort)
+	s.route("DELETE /api/web/clients/{id}/ports/{port}", admin, s.deletePort)
 	s.route("POST /api/web/clients/{id}/cmd", admin, s.clientCmd)
 	s.route("POST /api/web/clients/{id}/upgrade", admin, s.upgradeClient)
 	s.route("GET /api/web/packages", admin, s.listPackages)

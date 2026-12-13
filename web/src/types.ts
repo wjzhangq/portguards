@@ -165,7 +165,7 @@ export interface PortRow {
   tcp?: boolean | null
   udp?: boolean | null
   open?: boolean | null
-  mode: Mode
+  mode: Mode | ''
   configured: boolean
   protected: boolean
   mac_only: boolean
@@ -174,6 +174,10 @@ export interface PortRow {
   public_whitelist: number
   public_blacklist: number
   sampling: Sampling | null
+  listen_since?: string | null
+  closed_at?: string | null
+  last_access?: string | null
+  gone?: boolean
   exec?: ExecStatus
   exec_detail?: string
   procs?: ProcRow[] | null
@@ -194,6 +198,7 @@ export interface PortsResult {
   source: 'live' | 'server'
   revision: number
   ports: PortRow[] | null
+  open_count: number | null
   procs_truncated?: boolean
   execution?: PortExec[]
   public_execution?: PortExec

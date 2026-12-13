@@ -3,6 +3,7 @@ package hub
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/wjzhangq/portguards/internal/policy"
 )
@@ -22,5 +23,18 @@ func TestSnapshotPrefersNewerCheck(t *testing.T) {
 	c.notePortsReport([]byte(`{"revision":1,"ports":[{"port":1}]}`))
 	if bytes.Contains(c.bestSnapshot(), []byte(`"port":1`)) {
 		t.Fatalf("stale report must not replace: %s", c.bestSnapshot())
+	}
+}
+
+func TestCheckedKeepsListenTimes(t *testing.T) {
+	since := time.Date(2026, 12, 13, 1, 2, 3, 0, time.UTC)
+	seen := since.Add(time.Minute)
+	c := &Conn{}
+	c.noteChecked(4, []policy.ObservedPort{{Port: 80, ListenSince: &since, ClosedAt: &seen, LastAccess: &seen}})
+	raw := c.bestSnapshot()
+	for _, key := range []string{`"listen_since"`, `"closed_at"`, `"last_access"`} {
+		if !bytes.Contains(raw, []byte(key)) {
+			t.Fatalf("list snapshot dropped %s: %s", key, raw)
+		}
 	}
 }

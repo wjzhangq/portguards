@@ -535,7 +535,17 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
         "port": 9000, "tcp": true, "udp": true, "open": true,
         "mode": "monitor", "configured": true, "protected": false, "mac_only": false,
         "whitelist": 0, "blacklist": 1,
+        "listen_since": "2026-12-09T07:55:01Z",
+        "last_access": "2026-12-09T07:59:40Z",
         "sampling": { "enabled": true, "rate": 50, "nflog_group": 3, "unavailable": null }
+      },
+      {
+        "port": 9100, "tcp": false, "udp": false, "open": false,
+        "mode": "allow", "configured": false, "protected": false, "mac_only": false,
+        "whitelist": 0, "blacklist": 0, "sampling": null,
+        "listen_since": "2026-12-09T06:00:00Z",
+        "closed_at": "2026-12-09T07:40:12Z",
+        "last_access": "2026-12-09T07:39:58Z"
       }
     ]
   }
@@ -554,6 +564,13 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | `public_whitelist` / `public_blacklist` | 可选。主机级公共白名单 / 黑名单的条目数，每一行相同。旧客户端省略这两个字段 |
 | （无进程信息）            | `ports_report` 不含监听进程。进程信息由 `procs_report` 单独上报（见 7.4 节），也可用 `procs` 指令即时查询（见 8.5 节） |
 | `sampling`                | 非 `monitor` 端口为 `null`；字段同 `proto.rs` 的 `SampleState` |
+| `listen_since`            | 可选，RFC 3339 UTC。本次开始监听的时间。客户端在约 2 秒一次的检查中发现该端口变为 `open` 时写下，监听期间保持不变；关掉再打开则换成新的一次。守护进程启动时该端口已经在听，省略此字段，不要把进程启动时间当作端口启动时间 |
+| `closed_at`               | 可选，RFC 3339 UTC。客户端发现该端口停止监听的时间。`open` 为 `false` 时带上 |
+| `last_access`             | 可选，RFC 3339 UTC。该端口最近一次连接尝试的时间，放行和拒绝都算，用来判断端口是否还在被使用。被策略丢弃的新建连接（白名单未命中、黑名单丢弃，以及拒绝模式下被丢掉的连接）同样更新这个时间，不要只记录放行成功。与模式无关。端口关掉后仍保留在这一行上。守护进程重启后若丢失则省略 |
+
+这三个时间都可以省略。省略表示客户端不知道，不是「从未发生」。旧客户端不发送它们；不认识这些字段的服务端按第 2 节忽略。
+
+未配置且已经停止监听的端口仍要留在 `ports` 里（`open: false`，`configured: false`，并带上已知的时间），直到它再次监听，或超过保留上限：最多 256 个，最长 24 小时。这样服务端能看到下线时间，临时端口也不会把快照撑大。`list` 指令返回的每一行使用同样的可选字段（见 8.2 节）。
 
 ### 7.2 `stats_report`
 

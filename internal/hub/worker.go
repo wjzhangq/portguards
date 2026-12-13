@@ -45,6 +45,7 @@ func (c *Conn) dispatch(ph *phase, env Envelope) {
 	case "ports_report", "stats_report", "event":
 		if env.Type == "ports_report" {
 			c.notePortsReport(env.Data)
+			c.notePortListen(env.Data)
 		}
 		if env.Type == "event" {
 			c.h.handleUpgradeEvent(c, env)

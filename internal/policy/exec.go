@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"time"
 )
 
 // ExecStatus is how a stored port configuration lines up with the client.
@@ -28,15 +29,18 @@ type PortExec struct {
 // Whitelist and Blacklist are entry counts. Public counts are nil when the
 // client did not send them (older agents).
 type ObservedPort struct {
-	Port            int       `json:"port"`
-	Mode            Mode      `json:"mode"`
-	Configured      bool      `json:"configured"`
-	MacOnly         bool      `json:"mac_only"`
-	Whitelist       int       `json:"whitelist"`
-	Blacklist       int       `json:"blacklist"`
-	PublicWhitelist *int      `json:"public_whitelist,omitempty"`
-	PublicBlacklist *int      `json:"public_blacklist,omitempty"`
-	Sampling        *Sampling `json:"sampling"`
+	Port            int        `json:"port"`
+	Mode            Mode       `json:"mode"`
+	Configured      bool       `json:"configured"`
+	MacOnly         bool       `json:"mac_only"`
+	Whitelist       int        `json:"whitelist"`
+	Blacklist       int        `json:"blacklist"`
+	PublicWhitelist *int       `json:"public_whitelist,omitempty"`
+	PublicBlacklist *int       `json:"public_blacklist,omitempty"`
+	Sampling        *Sampling  `json:"sampling"`
+	ListenSince     *time.Time `json:"listen_since,omitempty"`
+	ClosedAt        *time.Time `json:"closed_at,omitempty"`
+	LastAccess      *time.Time `json:"last_access,omitempty"`
 }
 
 // Observation is a client snapshot of every managed port at one revision.

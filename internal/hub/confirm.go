@@ -62,6 +62,17 @@ func (c *Conn) notePortsReport(data json.RawMessage) {
 	}
 }
 
+// notePortListen stores listen_since, closed_at and last_access from a report.
+// A store failure leaves the live snapshot in place.
+func (c *Conn) notePortListen(data json.RawMessage) {
+	if c.clientID == "" || c.h == nil || c.h.st == nil {
+		return
+	}
+	if err := c.h.st.ApplyPortReport(c.ctx, c.clientID, data, c.h.now()); err != nil {
+		slog.Warn("port listen update failed", "client_id", c.clientID, "err", err)
+	}
+}
+
 // noteChecked stores the snapshot from an explicit list command.
 func (c *Conn) noteChecked(rev int64, ports []policy.ObservedPort) {
 	raw, err := json.Marshal(policy.Observation{Revision: rev, Ports: ports})
