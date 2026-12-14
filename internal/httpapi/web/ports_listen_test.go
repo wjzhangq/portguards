@@ -9,6 +9,29 @@ import (
 	"github.com/wjzhangq/portguards/internal/store"
 )
 
+func TestLaterSampleBeatsStoredAccess(t *testing.T) {
+	e := newEnv(t)
+	adm := e.login("admin")
+	a, id := e.agent("10.0.0.8", "m-listen", nil)
+	path := "/api/web/clients/" + id + "/ports"
+	stored := "2026-12-13T01:03:03Z"
+	a.Send("ports_report", map[string]any{"revision": 1, "ports": []any{
+		map[string]any{"port": 80, "tcp": true, "open": true, "mode": "monitor", "last_access": stored},
+	}})
+	waitPorts(t, adm, path, func(p map[string]any) bool {
+		return timeEqual(portField(p, 80, "last_access"), stored)
+	})
+	later := time.Date(2026, 12, 13, 2, 0, 0, 0, time.UTC)
+	ev := store.AccessEvent{Port: 80, Kind: "blacklist_drop", IP: "1.2.3.4", Samples: 1, SampleRate: 5,
+		FirstSeen: later, LastSeen: later, ReceivedAt: later}
+	if err := e.deps.Store.AddAccessEvents(t.Context(), id, []store.AccessEvent{ev}, 0, later, 0); err != nil {
+		t.Fatal(err)
+	}
+	waitPorts(t, adm, path, func(p map[string]any) bool {
+		return timeEqual(portField(p, 80, "last_access"), later.Format(time.RFC3339))
+	})
+}
+
 func TestPortListenReportAndDelete(t *testing.T) {
 	e := newEnv(t)
 	adm := e.login("admin")

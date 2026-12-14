@@ -227,6 +227,7 @@ export interface StatsPoint {
 
 export interface StatsSeries {
   port: number
+  last_access?: string | null
   points: StatsPoint[] | null
 }
 
@@ -322,6 +323,14 @@ export interface EgressEventRow {
 }
 
 /** Long connections to one machine, destination IP and port, with durations added. */
+export interface EgressProc {
+  pid: number
+  ppid: number
+  name: string
+  cmdline?: string
+  container?: string
+}
+
 export interface LongConnGroup {
   client_id: string
   hostname: string
@@ -332,6 +341,7 @@ export interface LongConnGroup {
   duration: number
   count: number
   ts: string
+  procs?: EgressProc[] | null
 }
 
 export interface EgressEventsPage {

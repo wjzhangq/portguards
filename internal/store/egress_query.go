@@ -10,15 +10,16 @@ import (
 // LongConnGroup sums long-connection alerts for one machine and destination.
 // Duration is the sum of each alert's reported length, not one live timer.
 type LongConnGroup struct {
-	ClientID string    `json:"client_id"`
-	Hostname string    `json:"hostname"`
-	Remark   string    `json:"remark"`
-	ClientIP string    `json:"client_ip"`
-	Dst      string    `json:"dst"`
-	DPort    int       `json:"dport"`
-	Duration int64     `json:"duration"`
-	Count    int64     `json:"count"`
-	At       time.Time `json:"ts"`
+	ClientID string       `json:"client_id"`
+	Hostname string       `json:"hostname"`
+	Remark   string       `json:"remark"`
+	ClientIP string       `json:"client_ip"`
+	Dst      string       `json:"dst"`
+	DPort    int          `json:"dport"`
+	Duration int64        `json:"duration"`
+	Count    int64        `json:"count"`
+	At       time.Time    `json:"ts"`
+	Procs    []EgressProc `json:"procs"`
 }
 
 // EgressHit is one raw alert plus the machine it came from.
@@ -88,11 +89,19 @@ func (s *Store) QueryLongConns(ctx context.Context, clientID string, f EgressFil
 		return nil, 0, err
 	}
 	limit, offset := clampPage(f.Limit, f.Offset)
-	q := `SELECT e.client_id, c.hostname, c.remark, c.client_ip, e.dst, e.dport,
-		SUM(e.duration), COUNT(*), MAX(e.at)
-		FROM egress_events e JOIN clients c ON c.id = e.client_id` + where +
-		` GROUP BY e.client_id, e.dst, e.dport
-		ORDER BY MAX(e.at) DESC, e.client_id, e.dst, e.dport LIMIT ? OFFSET ?`
+	q := `SELECT g.client_id, g.hostname, g.remark, g.client_ip, g.dst, g.dport, g.duration, g.cnt, g.at, p.procs
+		FROM (
+			SELECT e.client_id, c.hostname, c.remark, c.client_ip, e.dst, e.dport,
+				SUM(e.duration) AS duration, COUNT(*) AS cnt, MAX(e.at) AS at
+			FROM egress_events e JOIN clients c ON c.id = e.client_id` + where + `
+			GROUP BY e.client_id, e.dst, e.dport
+		) g
+		LEFT JOIN egress_events p ON p.id = (
+			SELECT id FROM egress_events
+			WHERE client_id=g.client_id AND dst=g.dst AND dport=g.dport AND kind='long_conn' AND at=g.at
+			ORDER BY id DESC LIMIT 1
+		)
+		ORDER BY g.at DESC, g.client_id, g.dst, g.dport LIMIT ? OFFSET ?`
 	rows, err := s.DB.QueryContext(ctx, q, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -107,10 +116,16 @@ func scanLongConns(rows *sql.Rows) ([]LongConnGroup, error) {
 	for rows.Next() {
 		var g LongConnGroup
 		var at int64
-		if err := rows.Scan(&g.ClientID, &g.Hostname, &g.Remark, &g.ClientIP, &g.Dst, &g.DPort, &g.Duration, &g.Count, &at); err != nil {
+		var procs sql.NullString
+		if err := rows.Scan(&g.ClientID, &g.Hostname, &g.Remark, &g.ClientIP, &g.Dst, &g.DPort, &g.Duration, &g.Count, &at, &procs); err != nil {
 			return nil, err
 		}
 		g.At = ut(at)
+		decoded, err := decodeProcs(procs.String)
+		if err != nil {
+			return nil, err
+		}
+		g.Procs = decoded
 		out = append(out, g)
 	}
 	return out, rows.Err()

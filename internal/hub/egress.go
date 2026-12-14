@@ -11,7 +11,12 @@ import (
 )
 
 // Limits of egress_events (protocol.md 7.7, 9).
-const maxEgressBatch = 1000
+const (
+	maxEgressBatch  = 1000
+	maxAlertProcs   = 16
+	maxProcCmdBytes = 512
+	maxContainerLen = 64
+)
 
 // handleEgressEvents stores a batch. Invalid alerts are dropped. The message
 // has no reply; a malformed batch is logged and discarded.
@@ -62,8 +67,28 @@ func toEgressEvent(e EgressEvent, now time.Time) (store.EgressEvent, bool) {
 			return store.EgressEvent{}, false
 		}
 		out.Duration = e.Duration
+		out.Procs = acceptProcs(e.Procs)
 	default:
 		return store.EgressEvent{}, false
 	}
 	return out, true
+}
+
+func acceptProcs(in []EgressProc) []store.EgressProc {
+	if len(in) > maxAlertProcs {
+		in = in[:maxAlertProcs]
+	}
+	out := make([]store.EgressProc, 0, len(in))
+	for _, p := range in {
+		if !validProc(p) {
+			continue
+		}
+		out = append(out, store.EgressProc{PID: p.PID, PPID: p.PPID, Name: p.Name, Cmdline: p.Cmdline, Container: p.Container})
+	}
+	return out
+}
+
+func validProc(p EgressProc) bool {
+	return p.PID >= 1 && p.PPID >= 0 && p.Name != "" && len(p.Name) <= maxProcNameBytes &&
+		len(p.Cmdline) <= maxProcCmdBytes && len(p.Container) <= maxContainerLen
 }

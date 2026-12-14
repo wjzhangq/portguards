@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, errMsg } from '@/api'
 import { fmtTime } from '@/format'
-import type { ClientView, EgressEventRow, EgressEventsPage, EgressKind, LongConnGroup } from '@/types'
+import type { ClientView, EgressEventRow, EgressEventsPage, EgressKind, EgressProc, LongConnGroup } from '@/types'
 import { clientLabel } from './clientLabel'
 
 const props = withDefaults(defineProps<{ clientId?: string; approved?: boolean; disabled?: boolean }>(), {
@@ -122,6 +122,10 @@ function fmtDuration(secs: number): string {
   return `${s}秒`
 }
 
+function procTip(p: EgressProc): string {
+  return p.cmdline || p.name
+}
+
 function detail(row: EgressEventRow): string {
   if (row.kind === 'ssh_brute_force') return `窗口内 ${row.count} 次`
   return fmtDuration(row.duration)
@@ -192,6 +196,19 @@ onMounted(() => {
           <template #default="{ row }: { row: LongConnGroup }"><span class="pg-mono">{{ row.dst }}</span></template>
         </el-table-column>
         <el-table-column label="端口" width="80" prop="dport" />
+        <el-table-column label="发起进程" min-width="160">
+          <template #default="{ row }: { row: LongConnGroup }">
+            <span v-if="!row.procs?.length" class="pg-muted">—</span>
+            <div v-else class="pg-initiators">
+              <div v-for="(p, i) in row.procs" :key="i" class="pg-initiator">
+                <el-tooltip :content="procTip(p)" placement="top">
+                  <span class="pg-mono">{{ p.name }} ({{ p.pid }})</span>
+                </el-tooltip>
+                <el-tag v-if="p.container" size="small">{{ p.container }}</el-tag>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="累积时长" min-width="120">
           <template #default="{ row }: { row: LongConnGroup }">{{ fmtDuration(row.duration) }}</template>
         </el-table-column>
@@ -261,5 +278,10 @@ onMounted(() => {
 }
 .pg-egress-ssh {
   margin-top: 20px;
+}
+.pg-initiator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 </style>

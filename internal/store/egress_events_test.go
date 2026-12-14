@@ -133,6 +133,9 @@ func TestLongConnGroupsAndFeed(t *testing.T) {
 	if groups[2].DPort != 8443 || groups[2].Duration != 50 {
 		t.Fatalf("other port: %+v", groups[2])
 	}
+	if len(groups[0].Procs) != 0 || len(groups[2].Procs) != 0 {
+		t.Fatalf("empty procs: %+v", groups)
+	}
 	one, total, err := s.QueryLongConns(ctx, a.ID, EgressFilter{Dst: "198.51.100.10", From: base.Add(90 * time.Second), Limit: 1})
 	if err != nil || total != 1 || len(one) != 1 || one[0].Duration != 2000 || one[0].Count != 1 {
 		t.Fatalf("filtered group: %+v %d %v", one, total, err)
@@ -147,6 +150,27 @@ func TestLongConnGroupsAndFeed(t *testing.T) {
 	}
 	if _, total, _ = s.QueryEgressFeed(ctx, "", EgressFilter{}); total != 5 {
 		t.Fatalf("all hits: %d", total)
+	}
+}
+
+func TestLongConnProcsFromLatestAlert(t *testing.T) {
+	s := openTest(t)
+	c := &Client{MAC: "00:16:3e:01:02:31", Policy: []byte(`{}`)}
+	if err := s.CreateClient(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Unix(1700000000, 0)
+	older := egressEv("long_conn", "198.51.100.10", base)
+	older.Procs = []EgressProc{{PID: 1, Name: "curl", Cmdline: "curl https://example"}}
+	newer := egressEv("long_conn", "198.51.100.10", base.Add(time.Minute))
+	newer.Seq = 2
+	newer.Procs = []EgressProc{{PID: 9, PPID: 1, Name: "wget", Cmdline: "wget", Container: "abc"}}
+	if err := s.AddEgressEvents(ctx, c.ID, []EgressEvent{older, newer}, 0, base, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	groups, total, err := s.QueryLongConns(ctx, c.ID, EgressFilter{})
+	if err != nil || total != 1 || len(groups) != 1 || len(groups[0].Procs) != 1 || groups[0].Procs[0].Name != "wget" || groups[0].Procs[0].PID != 9 {
+		t.Fatalf("latest proc: %+v %d %v", groups, total, err)
 	}
 }
 

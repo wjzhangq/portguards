@@ -33,6 +33,9 @@ const shown = computed(() => {
   return hit ? [hit] : []
 })
 
+const charted = computed(() => shown.value.filter((s) => (s.points?.length ?? 0) > 0))
+const quiet = computed(() => shown.value.filter((s) => (s.points?.length ?? 0) === 0))
+
 function setEl(p: number, el: unknown) {
   if (el instanceof HTMLElement) els.set(p, el)
   else els.delete(p)
@@ -64,12 +67,12 @@ function option(s: StatsSeries) {
 function paint(reset = false) {
   if (reset) disposeAll()
   for (const [port, chart] of charts) {
-    if (!shown.value.some((s) => s.port === port)) {
+    if (!charted.value.some((s) => s.port === port)) {
       chart.dispose()
       charts.delete(port)
     }
   }
-  for (const s of shown.value) {
+  for (const s of charted.value) {
     const el = els.get(s.port)
     if (!el || el.clientWidth === 0) continue
     let chart = charts.get(s.port)
@@ -79,6 +82,15 @@ function paint(reset = false) {
     }
     chart.setOption(option(s), true)
   }
+}
+
+function accessMs(s: StatsSeries): number {
+  const n = s.last_access ? Date.parse(s.last_access) : 0
+  return Number.isNaN(n) ? 0 : n
+}
+
+function byAccess(a: StatsSeries, b: StatsSeries): number {
+  return accessMs(b) - accessMs(a) || a.port - b.port
 }
 
 function choosePort() {
@@ -96,7 +108,7 @@ function load() {
       to: to.toISOString(),
     })
     .then((r) => {
-      series.value = (r.series ?? []).slice().sort((a, b) => a.port - b.port)
+      series.value = (r.series ?? []).slice().sort(byAccess)
       choosePort()
       return nextTick().then(() => paint(true))
     })
@@ -109,7 +121,7 @@ function redraw() {
 }
 
 function onResize() {
-  const missing = shown.value.some((s) => !charts.has(s.port))
+  const missing = charted.value.some((s) => !charts.has(s.port))
   if (missing) paint()
   else charts.forEach((c) => c.resize())
 }
@@ -138,10 +150,14 @@ onBeforeUnmount(() => {
       <el-button type="primary" @click="load">查询</el-button>
     </div>
     <el-empty v-if="!loading && shown.length === 0" description="暂无统计数据" />
-    <div v-for="s in shown" :key="s.port" class="pg-stats-item">
+    <div v-for="s in charted" :key="s.port" class="pg-stats-item">
       <div class="pg-stats-title">端口 <span class="pg-mono">{{ s.port }}</span></div>
       <div :ref="(el) => setEl(s.port, el)" class="pg-stats-chart" />
     </div>
+    <p v-if="quiet.length" class="pg-muted pg-stats-quiet">
+      该时段无新建连接：
+      <span v-for="s in quiet" :key="s.port" class="pg-mono">{{ s.port }}</span>
+    </p>
   </div>
 </template>
 
@@ -164,5 +180,11 @@ onBeforeUnmount(() => {
   overflow: hidden;
   height: 360px;
   width: 100%;
+}
+.pg-stats-quiet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
 }
 </style>

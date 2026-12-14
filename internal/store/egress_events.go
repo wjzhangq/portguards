@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -11,16 +12,26 @@ import (
 // EgressEvent is one outbound anomaly alert (protocol.md 7.7).
 // Seq restarts at 1 when the client daemon restarts, so it is not a key.
 type EgressEvent struct {
-	ID         int64     `json:"id"`
-	ClientID   string    `json:"-"`
-	Seq        int64     `json:"seq"`
-	Kind       string    `json:"kind"`
-	Dst        string    `json:"dst"`
-	DPort      int       `json:"dport"`
-	Count      int64     `json:"count"`
-	Duration   int64     `json:"duration"`
-	At         time.Time `json:"ts"`
-	ReceivedAt time.Time `json:"received_at"`
+	ID         int64        `json:"id"`
+	ClientID   string       `json:"-"`
+	Seq        int64        `json:"seq"`
+	Kind       string       `json:"kind"`
+	Dst        string       `json:"dst"`
+	DPort      int          `json:"dport"`
+	Count      int64        `json:"count"`
+	Duration   int64        `json:"duration"`
+	At         time.Time    `json:"ts"`
+	ReceivedAt time.Time    `json:"received_at"`
+	Procs      []EgressProc `json:"procs,omitempty"`
+}
+
+// EgressProc is the process that opened a long connection.
+type EgressProc struct {
+	PID       int    `json:"pid"`
+	PPID      int    `json:"ppid"`
+	Name      string `json:"name"`
+	Cmdline   string `json:"cmdline,omitempty"`
+	Container string `json:"container,omitempty"`
 }
 
 // EgressFilter selects outbound alerts of one client. Times apply to ts.
@@ -54,16 +65,45 @@ func (s *Store) AddEgressEvents(ctx context.Context, clientID string, evs []Egre
 }
 
 func insertEgressEvents(ctx context.Context, tx *sql.Tx, clientID string, evs []EgressEvent) error {
-	const q = `INSERT INTO egress_events (client_id, seq, kind, dst, dport, count, duration, at, received_at)
-		VALUES (?,?,?,?,?,?,?,?,?)`
+	const q = `INSERT INTO egress_events (client_id, seq, kind, dst, dport, count, duration, at, received_at, procs)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`
 	for _, e := range evs {
-		_, err := tx.ExecContext(ctx, q, clientID, e.Seq, e.Kind, e.Dst, e.DPort, e.Count, e.Duration,
-			e.At.Unix(), e.ReceivedAt.Unix())
+		raw, err := encodeProcs(e.Procs)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, q, clientID, e.Seq, e.Kind, e.Dst, e.DPort, e.Count, e.Duration,
+			e.At.Unix(), e.ReceivedAt.Unix(), raw)
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func encodeProcs(procs []EgressProc) (string, error) {
+	if len(procs) == 0 {
+		return "", nil
+	}
+	b, err := json.Marshal(procs)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func decodeProcs(raw string) ([]EgressProc, error) {
+	if raw == "" {
+		return []EgressProc{}, nil
+	}
+	var procs []EgressProc
+	if err := json.Unmarshal([]byte(raw), &procs); err != nil {
+		return nil, err
+	}
+	if procs == nil {
+		return []EgressProc{}, nil
+	}
+	return procs, nil
 }
 
 // noteEgressOverflow records the latest report's overflow count. A zero

@@ -43,6 +43,36 @@ func TestStatsEndpoint(t *testing.T) {
 	}
 }
 
+func TestStatsIncludesPortsWithoutSamples(t *testing.T) {
+	e := newEnv(t)
+	adm := e.login("admin")
+	a, id := e.agent("10.0.0.5", "m1", nil)
+	accessAt := time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)
+	a.Send("ports_report", map[string]any{"revision": 1, "ports": []any{
+		map[string]any{"port": 22, "tcp": true, "open": true, "mode": "allow", "protected": true, "last_access": accessAt},
+	}})
+	waitPorts(t, adm, "/api/web/clients/"+id+"/ports", func(p map[string]any) bool {
+		return timeEqual(portField(p, 22, "last_access"), accessAt)
+	})
+	var out struct {
+		Series []struct {
+			Port       int    `json:"port"`
+			LastAccess string `json:"last_access"`
+			Points     []any  `json:"points"`
+		} `json:"series"`
+	}
+	code, body := adm.do("GET", "/api/web/clients/"+id+"/stats", nil, &out)
+	if code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if len(out.Series) == 0 || out.Series[0].Port != 22 || out.Series[0].LastAccess == "" || len(out.Series[0].Points) != 0 {
+		t.Fatalf("port 22 should lead with no samples: %+v", out.Series)
+	}
+	if !timeEqual(out.Series[0].LastAccess, accessAt) {
+		t.Fatalf("last_access %q", out.Series[0].LastAccess)
+	}
+}
+
 func TestSamplesEndpoint(t *testing.T) {
 	e := newEnv(t)
 	adm := e.login("admin")

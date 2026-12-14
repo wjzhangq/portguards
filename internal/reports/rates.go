@@ -17,8 +17,9 @@ type Point struct {
 }
 
 type Series struct {
-	Port   int     `json:"port"`
-	Points []Point `json:"points"`
+	Port       int       `json:"port"`
+	LastAccess time.Time `json:"last_access,omitempty"`
+	Points     []Point   `json:"points"`
 }
 
 // Rates turns cumulative counters (ordered by port, then time) into rates.

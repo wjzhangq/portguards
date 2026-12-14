@@ -30,7 +30,7 @@ function load() {
   api
     .get<PortsResult>(`/clients/${encodeURIComponent(props.clientId)}/ports`)
     .then((r) => {
-      rows.value = (r.ports ?? []).slice().sort(byListen)
+      rows.value = (r.ports ?? []).slice().sort(byAccess)
       execution.value = r.execution ?? []
       publicExec.value = r.public_execution ?? null
       source.value = r.source
@@ -41,9 +41,20 @@ function load() {
     .finally(() => (loading.value = false))
 }
 
-function byListen(a: PortRow, b: PortRow): number {
+function accessMs(r: PortRow): number {
+  const n = r.last_access ? Date.parse(r.last_access) : 0
+  return Number.isNaN(n) ? 0 : n
+}
+
+function byAccess(a: PortRow, b: PortRow): number {
   const rank = (r: PortRow) => (r.open === true ? 0 : 1)
-  return rank(a) - rank(b) || a.port - b.port
+  return accessMs(b) - accessMs(a) || rank(a) - rank(b) || a.port - b.port
+}
+
+function accessMark(row: PortRow): 'allow' | 'deny' | '' {
+  if (row.mode === 'deny') return 'deny'
+  if (row.mode === 'allow' || row.mode === 'monitor') return 'allow'
+  return ''
 }
 
 function send(port: number, cmd: string, args: CmdArgs) {
@@ -121,11 +132,21 @@ onMounted(load)
           <PortRules v-if="!row.gone && row.mode" :client-id="clientId" :port="row.port" :mode="row.mode" @changed="reload" />
         </template>
       </el-table-column>
-      <el-table-column label="端口" width="110">
+      <el-table-column label="端口" width="200">
         <template #default="{ row }: { row: PortRow }">
           <span class="pg-mono">{{ row.port }}</span>
+          <el-tag v-if="accessMark(row) === 'allow'" size="small" type="success" style="margin-left: 4px">allow</el-tag>
+          <el-tag v-else-if="accessMark(row) === 'deny'" size="small" type="danger" style="margin-left: 4px">deny</el-tag>
           <el-tag v-if="row.protected" size="small" type="info" style="margin-left: 4px">受保护</el-tag>
         </template>
+      </el-table-column>
+      <el-table-column width="170">
+        <template #header>
+          <el-tooltip content="最近一次连接尝试，放行和拒绝都算。客户端上报时间和采样事件里较晚的那个优先；两边都没有时为空。放行模式下未被采样的普通访问，只有客户端自己记了时间才会出现。" placement="top">
+            <span>最近访问</span>
+          </el-tooltip>
+        </template>
+        <template #default="{ row }: { row: PortRow }">{{ fmtTime(row.last_access) }}</template>
       </el-table-column>
       <el-table-column label="协议" width="90">
         <template #default="{ row }: { row: PortRow }">{{ proto(row) }}</template>
@@ -176,14 +197,6 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="下线时间" width="170">
         <template #default="{ row }: { row: PortRow }">{{ fmtTime(row.closed_at) }}</template>
-      </el-table-column>
-      <el-table-column width="170">
-        <template #header>
-          <el-tooltip content="最近一次连接尝试，放行和拒绝都算，用来判断端口是否还在被访问。旧客户端没有该字段时，用采样事件里最晚的时间（含白名单未命中和黑名单丢弃）；放行模式下未被采样的普通访问不在其中。" placement="top">
-            <span>最近访问</span>
-          </el-tooltip>
-        </template>
-        <template #default="{ row }: { row: PortRow }">{{ fmtTime(row.last_access) }}</template>
       </el-table-column>
     </el-table>
   </div>

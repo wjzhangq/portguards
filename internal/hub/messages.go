@@ -242,15 +242,25 @@ type AccessEvents struct {
 	Events  []AccessEvent `json:"events"`
 }
 
+// EgressProc is a process that opened a long connection (protocol.md 7.7).
+type EgressProc struct {
+	PID       int    `json:"pid"`
+	PPID      int    `json:"ppid"`
+	Name      string `json:"name"`
+	Cmdline   string `json:"cmdline"`
+	Container string `json:"container,omitempty"`
+}
+
 // EgressEvent is one outbound anomaly alert (protocol.md 7.7).
 type EgressEvent struct {
-	Seq      int64  `json:"seq"`
-	Kind     string `json:"kind"`
-	Dst      string `json:"dst"`
-	DPort    int    `json:"dport"`
-	Count    int64  `json:"count"`
-	Duration int64  `json:"duration"`
-	TS       string `json:"ts"`
+	Seq      int64        `json:"seq"`
+	Kind     string       `json:"kind"`
+	Dst      string       `json:"dst"`
+	DPort    int          `json:"dport"`
+	Count    int64        `json:"count"`
+	Duration int64        `json:"duration"`
+	Procs    []EgressProc `json:"procs,omitempty"`
+	TS       string       `json:"ts"`
 }
 
 // EgressEvents is the body of an egress_events message. There is no reply.

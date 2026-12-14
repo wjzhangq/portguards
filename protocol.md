@@ -825,6 +825,9 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
         "dst": "198.51.100.10",
         "dport": 443,
         "duration": 3630,
+        "procs": [
+          { "pid": 4321, "ppid": 1, "name": "curl", "cmdline": "curl https://example.com", "container": "0123456789ab" }
+        ],
         "ts": "2026-12-09T08:00:10Z"
       }
     ]
@@ -842,6 +845,7 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | `dport` | 目的端口。`ssh_brute_force` 固定为 `22`，`long_conn` 为连接的实际端口 |
 | `count` | 仅 `ssh_brute_force`：告警时窗口内到该目的 IP 的新连接数 |
 | `duration` | 仅 `long_conn`：告警时连接已持续的秒数 |
+| `procs` | 仅 `long_conn`，可选。发起该连接的进程，找不到时省略或为空数组。元素为 `pid`、`ppid`、`name`（comm）、`cmdline`，容器进程另带 12 字符的 `container`。服务端按告警保存，同一目的的分组展示最新一条告警上的进程 |
 | `ts` | 告警时间（UTC，ISO 8601） |
 
 说明：

@@ -143,10 +143,11 @@ func indexListen(rows []store.PortListen) map[int]store.PortListen {
 }
 
 func pickAccess(stored time.Time, sampled map[int]time.Time, port int) time.Time {
-	if !stored.IsZero() {
+	seen := sampled[port]
+	if stored.After(seen) {
 		return stored
 	}
-	return sampled[port]
+	return seen
 }
 
 func timePtr(t time.Time) *time.Time {

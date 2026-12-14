@@ -54,16 +54,12 @@ func (s *Server) clientStats(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 	if err != nil {
 		return err
 	}
-	series := reports.Rates(rows)
-	for i := range series {
-		kept := series[i].Points[:0]
-		for _, p := range series[i].Points {
-			if !p.TS.Before(from) {
-				kept = append(kept, p)
-			}
-		}
-		series[i].Points = kept
+	series := trimStats(reports.Rates(rows), from)
+	ports, err := s.currentPortAccess(r.Context(), c)
+	if err != nil {
+		return err
 	}
+	series = fillPortSeries(series, ports, port)
 	if series == nil {
 		series = []reports.Series{}
 	}
