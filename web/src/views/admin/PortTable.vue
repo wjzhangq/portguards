@@ -9,9 +9,10 @@ import { execText, execType, modes, modeText } from './labels'
 import PortControls from './PortControls.vue'
 import PortRules from './PortRules.vue'
 import ProcList from './ProcList.vue'
+import { procSummary } from './procs'
 
 const props = defineProps<{ clientId: string }>()
-const emit = defineEmits<{ changed: [] }>()
+const emit = defineEmits<{ changed: []; loaded: [count: number | null] }>()
 
 const rows = ref<PortRow[]>([])
 const execution = ref<PortExec[]>([])
@@ -22,20 +23,28 @@ const procsTruncated = ref(false)
 const loading = ref(false)
 const busyPort = ref<number | null>(null)
 const addForm = reactive<{ port: number | undefined; mode: Mode }>({ port: undefined, mode: 'monitor' })
+const accessFilter = ref<'all' | 'allow' | 'deny'>('all')
 
 const openLabel = computed(() => (openCount.value == null ? '—' : String(openCount.value)))
+const shown = computed(() => {
+  const sorted = rows.value.slice().sort(byAccess)
+  if (accessFilter.value === 'all') return sorted
+  return sorted.filter((row) => accessMark(row) === accessFilter.value)
+})
+const emptyText = computed(() => (rows.value.length > 0 && shown.value.length === 0 ? '没有符合的端口' : '暂无端口'))
 
 function load() {
   loading.value = true
   api
     .get<PortsResult>(`/clients/${encodeURIComponent(props.clientId)}/ports`)
     .then((r) => {
-      rows.value = (r.ports ?? []).slice().sort(byAccess)
+      rows.value = r.ports ?? []
       execution.value = r.execution ?? []
       publicExec.value = r.public_execution ?? null
       source.value = r.source
       openCount.value = r.open_count
       procsTruncated.value = !!r.procs_truncated
+      emit('loaded', r.open_count)
     })
     .catch((e) => ElMessage.error(errMsg(e)))
     .finally(() => (loading.value = false))
@@ -94,6 +103,10 @@ function execSummary(): string {
   return parts.join('，')
 }
 
+function procText(row: PortRow): string {
+  return procSummary(row.procs) || '—'
+}
+
 function proto(r: PortRow): string {
   const p = [r.tcp ? 'TCP' : '', r.udp ? 'UDP' : ''].filter(Boolean)
   return p.length ? p.join('/') : '-'
@@ -116,6 +129,11 @@ onMounted(load)
         <span v-if="execSummary()"> · {{ execSummary() }}</span>
         <el-tag v-if="procsTruncated" size="small" type="warning" style="margin-left: 8px">进程列表已截断</el-tag>
       </span>
+      <el-radio-group v-model="accessFilter">
+        <el-radio-button value="all">全部</el-radio-button>
+        <el-radio-button value="allow">allow</el-radio-button>
+        <el-radio-button value="deny">deny</el-radio-button>
+      </el-radio-group>
       <div style="display: flex; gap: 8px">
         <el-input-number v-model="addForm.port" :min="1" :max="65535" placeholder="端口" controls-position="right" />
         <el-select v-model="addForm.mode" style="width: 200px">
@@ -125,10 +143,13 @@ onMounted(load)
         <el-button :loading="loading" @click="load">刷新</el-button>
       </div>
     </div>
-    <el-table v-loading="loading" :data="rows" row-key="port" size="small" empty-text="暂无端口" :row-class-name="rowClass">
+    <el-table v-loading="loading" :data="shown" row-key="port" size="small" :empty-text="emptyText" :row-class-name="rowClass">
       <el-table-column type="expand">
         <template #default="{ row }: { row: PortRow }">
           <PortControls :client-id="clientId" :row="row" @changed="reload" />
+          <div v-if="row.procs?.length" class="pg-expand-procs">
+            <ProcList :procs="row.procs" />
+          </div>
           <PortRules v-if="!row.gone && row.mode" :client-id="clientId" :port="row.port" :mode="row.mode" @changed="reload" />
         </template>
       </el-table-column>
@@ -171,7 +192,7 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="进程" min-width="180">
         <template #default="{ row }: { row: PortRow }">
-          <ProcList :procs="row.procs" />
+          <span class="pg-proc-line" :class="row.procs?.length ? 'pg-mono' : 'pg-muted'" :title="procSummary(row.procs) || undefined">{{ procText(row) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="模式" width="160">
@@ -183,9 +204,9 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="执行" width="90">
         <template #default="{ row }: { row: PortRow }">
-          <el-tooltip v-if="row.exec" :content="row.exec_detail || execText[row.exec]" placement="top" :disabled="!row.exec_detail">
+          <span v-if="row.exec" :title="row.exec_detail || undefined">
             <el-tag size="small" :type="execType[row.exec]">{{ execText[row.exec] }}</el-tag>
-          </el-tooltip>
+          </span>
           <span v-else class="pg-muted">-</span>
         </template>
       </el-table-column>
@@ -195,11 +216,9 @@ onMounted(load)
             <span v-if="row.mode === 'deny'">白 {{ row.whitelist }}</span>
             <span v-else-if="row.mode === 'monitor'">黑 {{ row.blacklist }}</span>
             <span v-else class="pg-muted">-</span>
-            <el-tooltip content="公共名单对所有端口生效" placement="top">
-              <span v-if="row.public_whitelist || row.public_blacklist" class="pg-muted pg-public">
-                公共 白 {{ row.public_whitelist }} / 黑 {{ row.public_blacklist }}
-              </span>
-            </el-tooltip>
+            <span v-if="row.public_whitelist || row.public_blacklist" class="pg-muted pg-public" title="公共名单对所有端口生效">
+              公共 白 {{ row.public_whitelist }} / 黑 {{ row.public_blacklist }}
+            </span>
           </div>
         </template>
       </el-table-column>
@@ -234,6 +253,15 @@ onMounted(load)
 .pg-public {
   font-size: 12px;
   width: fit-content;
+}
+.pg-proc-line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pg-expand-procs {
+  margin-top: 8px;
 }
 :deep(.pg-port-closed) {
   --el-table-tr-bg-color: var(--el-fill-color);

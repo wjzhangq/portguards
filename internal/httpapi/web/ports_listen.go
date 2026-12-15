@@ -57,7 +57,7 @@ func stampLiveRow(row map[string]json.RawMessage, st store.PortListen, ok bool, 
 	}
 	row["listen_since"] = rawTime(since)
 	row["closed_at"] = rawTime(closed)
-	row["last_access"] = rawTime(pickAccess(last, access, port))
+	row["last_access"] = rawTime(laterTime(pickAccess(last, access, port), rawTimeValue(row["last_access"])))
 }
 
 func withServerListen(rows []PortRow, states []store.PortListen, access map[int]time.Time) []PortRow {
@@ -93,7 +93,7 @@ func fillListen(row *PortRow, st store.PortListen, ok bool, access map[int]time.
 	}
 	row.ListenSince = timePtr(since)
 	row.ClosedAt = timePtr(closed)
-	row.LastAccess = timePtr(pickAccess(last, access, row.Port))
+	row.LastAccess = timePtr(laterTime(pickAccess(last, access, row.Port), derefTime(row.LastAccess)))
 }
 
 func ghostServerRow(st store.PortListen, access map[int]time.Time) PortRow {
@@ -143,11 +143,89 @@ func indexListen(rows []store.PortListen) map[int]store.PortListen {
 }
 
 func pickAccess(stored time.Time, sampled map[int]time.Time, port int) time.Time {
-	seen := sampled[port]
-	if stored.After(seen) {
-		return stored
+	return laterTime(stored, sampled[port])
+}
+
+func laterTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
 	}
-	return seen
+	return b
+}
+
+func derefTime(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
+}
+
+func rawTimeValue(raw json.RawMessage) time.Time {
+	if len(raw) == 0 || string(raw) == "null" {
+		return time.Time{}
+	}
+	var t time.Time
+	if json.Unmarshal(raw, &t) != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// sortLiveBody orders a live ports payload by recent access.
+func sortLiveBody(body map[string]any) {
+	rows, ok := body["ports"].([]map[string]json.RawMessage)
+	if !ok {
+		return
+	}
+	slices.SortStableFunc(rows, func(a, b map[string]json.RawMessage) int {
+		return cmpAccess(portBeforeLive(a, b), portBeforeLive(b, a))
+	})
+}
+
+func portBeforeLive(a, b map[string]json.RawMessage) bool {
+	ao, aok := rawBool(a["open"])
+	bo, bok := rawBool(b["open"])
+	return accessBefore(rawTimeValue(a["last_access"]), rawTimeValue(b["last_access"]), aok && ao, bok && bo, rawInt(a["port"]), rawInt(b["port"]))
+}
+
+// sortServerPorts orders offline rows the same way as a live snapshot.
+func sortServerPorts(rows []PortRow) {
+	slices.SortStableFunc(rows, func(a, b PortRow) int {
+		return cmpAccess(portBeforeRow(a, b), portBeforeRow(b, a))
+	})
+}
+
+func portBeforeRow(a, b PortRow) bool {
+	aOpen := a.Open != nil && *a.Open
+	bOpen := b.Open != nil && *b.Open
+	return accessBefore(derefTime(a.LastAccess), derefTime(b.LastAccess), aOpen, bOpen, a.Port, b.Port)
+}
+
+func cmpAccess(aBeforeB, bBeforeA bool) int {
+	if aBeforeB {
+		return -1
+	}
+	if bBeforeA {
+		return 1
+	}
+	return 0
+}
+
+// accessBefore reports whether a is listed above b.
+// A known access time beats none, and a later time beats an earlier one.
+// With the same time, a listening port comes first, then the lower port number.
+func accessBefore(aAt, bAt time.Time, aOpen, bOpen bool, aPort, bPort int) bool {
+	aKnown, bKnown := !aAt.IsZero(), !bAt.IsZero()
+	if aKnown != bKnown {
+		return aKnown
+	}
+	if aKnown && !aAt.Equal(bAt) {
+		return aAt.After(bAt)
+	}
+	if aOpen != bOpen {
+		return aOpen
+	}
+	return aPort < bPort
 }
 
 func timePtr(t time.Time) *time.Time {

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,61 @@ import (
 	"github.com/wjzhangq/portguards/internal/hub/hubtest"
 	"github.com/wjzhangq/portguards/internal/store"
 )
+
+func TestPortsSortedByLastAccess(t *testing.T) {
+	e := newEnv(t)
+	adm := e.login("admin")
+	a, id := e.agent("10.0.0.9", "m-sort", nil)
+	path := "/api/web/clients/" + id + "/ports"
+	a.Send("ports_report", map[string]any{"revision": 1, "ports": []any{
+		map[string]any{"port": 22, "tcp": true, "open": true, "mode": "allow", "last_access": "2026-12-13T01:00:00Z"},
+		map[string]any{"port": 80, "tcp": true, "open": true, "mode": "allow"},
+		map[string]any{"port": 9000, "tcp": true, "open": false, "mode": "deny", "last_access": "2026-12-13T02:00:00Z"},
+	}})
+	ports := waitPorts(t, adm, path, func(p map[string]any) bool {
+		return portField(p, 9000, "last_access") != nil && portField(p, 22, "last_access") != nil
+	})
+	got := portNumbers(ports)
+	want := []float64{9000, 22, 80}
+	if len(got) != len(want) {
+		t.Fatalf("order %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("order %v, want %v", got, want)
+		}
+	}
+}
+
+func TestStampKeepsLaterAccess(t *testing.T) {
+	live := time.Date(2026, 12, 13, 3, 0, 0, 0, time.UTC)
+	row := map[string]json.RawMessage{
+		"port": rawNum(80), "open": json.RawMessage("true"), "last_access": rawTime(live),
+	}
+	stampLiveRow(row, store.PortListen{LastAccess: live.Add(-time.Hour)}, true, nil)
+	if !stampedTime(t, row["last_access"]).Equal(live) {
+		t.Fatalf("stored access beat snapshot: %s", row["last_access"])
+	}
+	newer := live.Add(time.Hour)
+	stampLiveRow(row, store.PortListen{}, false, map[int]time.Time{80: newer})
+	if !stampedTime(t, row["last_access"]).Equal(newer) {
+		t.Fatalf("sample did not win: %s", row["last_access"])
+	}
+	blank := map[string]json.RawMessage{"port": rawNum(81), "last_access": json.RawMessage("null")}
+	stampLiveRow(blank, store.PortListen{}, false, nil)
+	if string(blank["last_access"]) != "null" {
+		t.Fatalf("invented access: %s", blank["last_access"])
+	}
+}
+
+func stampedTime(t *testing.T, raw json.RawMessage) time.Time {
+	t.Helper()
+	var got time.Time
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
 
 func TestLaterSampleBeatsStoredAccess(t *testing.T) {
 	e := newEnv(t)
@@ -152,6 +208,17 @@ func waitPorts(t *testing.T, adm *client, path string, ok func(map[string]any) b
 	}
 	t.Fatalf("ports not ready: %v", ports)
 	return nil
+}
+
+func portNumbers(ports map[string]any) []float64 {
+	list, _ := ports["ports"].([]any)
+	out := make([]float64, 0, len(list))
+	for _, item := range list {
+		row, _ := item.(map[string]any)
+		n, _ := row["port"].(float64)
+		out = append(out, n)
+	}
+	return out
 }
 
 func portRow(ports map[string]any, port float64) map[string]any {
