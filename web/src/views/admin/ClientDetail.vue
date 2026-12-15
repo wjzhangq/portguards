@@ -4,13 +4,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errMsg } from '@/api'
 import { fmtTime } from '@/format'
-import type { ClientView, PortsResult } from '@/types'
+import type { ClientView } from '@/types'
 import { approvalText, approvalType, syncText, syncType } from './labels'
 import { changeApproval, type ApprovalAction } from './approval'
 import { clientLabel } from './clientLabel'
 import { clientSupportsUpgrade, upgradeBlockReason } from './upgrade'
 import ClientName from './ClientName.vue'
 import NicList from './NicList.vue'
+import TagAssign from './TagAssign.vue'
 import UpgradeDialog from './UpgradeDialog.vue'
 import PortTable from './PortTable.vue'
 import PolicyEditor from './PolicyEditor.vue'
@@ -39,8 +40,7 @@ function load() {
     .then((c) => {
       client.value = c
       remark.value = c.remark
-      if (c.approval === 'approved') loadOpenCount()
-      else if (!guestTabs.includes(tab.value)) tab.value = 'ssh'
+      if (c.approval !== 'approved' && !guestTabs.includes(tab.value)) tab.value = 'ssh'
     })
     .catch((e) => ElMessage.error(errMsg(e)))
     .finally(() => (loading.value = false))
@@ -126,11 +126,8 @@ const warnings = computed(() => client.value?.live?.warnings ?? [])
 const openCount = ref<number | null>(null)
 const openCountLabel = computed(() => (openCount.value == null ? '—' : String(openCount.value)))
 
-function loadOpenCount() {
-  api
-    .get<PortsResult>(`${base()}/ports`)
-    .then((r) => (openCount.value = r.open_count))
-    .catch(() => (openCount.value = null))
+function setOpenCount(count: number | null) {
+  openCount.value = count
 }
 
 watch(
@@ -225,6 +222,9 @@ onMounted(load)
           <span v-if="client.docker_nets?.length" class="pg-mono">{{ client.docker_nets.join(', ') }}</span>
           <span v-else class="pg-muted">未检测到</span>
         </el-descriptions-item>
+        <el-descriptions-item label="标签" :span="3">
+          <TagAssign :client-id="client.client_id" :tags="client.tags" @saved="load" />
+        </el-descriptions-item>
         <el-descriptions-item label="别名" :span="2">
           <template v-if="editingRemark">
             <el-input v-model="remark" size="small" style="width: 260px" @keyup.enter="saveRemark" />
@@ -239,7 +239,7 @@ onMounted(load)
       </el-descriptions>
       <el-tabs v-model="tab" style="margin-top: 16px">
         <el-tab-pane v-if="approved" label="端口" name="ports" lazy>
-          <PortTable :client-id="client.client_id" @changed="load" />
+          <PortTable :client-id="client.client_id" @changed="load" @loaded="setOpenCount" />
         </el-tab-pane>
         <el-tab-pane v-if="approved" label="策略" name="policy" lazy>
           <PolicyEditor :client-id="client.client_id" :policy="client.policy" @saved="load" />

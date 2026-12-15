@@ -20,8 +20,9 @@ type ClientView struct {
 	LastSeen            any       `json:"last_seen_at"`
 	ApprovedAt          any       `json:"approved_at"`
 	// Detected topology. Distinct from policy.gateway_macs.
-	GatewayMACs []string `json:"gateway_macs,omitempty"`
-	DockerNets  []string `json:"docker_nets,omitempty"`
+	GatewayMACs []string          `json:"gateway_macs,omitempty"`
+	DockerNets  []string          `json:"docker_nets,omitempty"`
+	Tags        []store.ClientTag `json:"tags"`
 }
 
 // attachWarnings copies online policy warnings onto the list view.
@@ -46,6 +47,10 @@ func syncState(c *store.Client) string {
 
 // ClientViews builds views for all clients; shared with the REST API.
 func ClientViews(ctx context.Context, st *store.Store, h *hub.Hub, rows []store.Client) ([]ClientView, error) {
+	tags, err := st.ListClientTags(ctx)
+	if err != nil {
+		return nil, err
+	}
 	byMachine := map[string][]string{}
 	for _, c := range rows {
 		if c.MachineID != "" {
@@ -56,7 +61,8 @@ func ClientViews(ctx context.Context, st *store.Store, h *hub.Hub, rows []store.
 	for i := range rows {
 		c := &rows[i]
 		v := ClientView{Client: c, Online: h.Online(c.ID), SyncState: syncState(c),
-			SuspectedDuplicates: []string{}, LastSeen: nullTime(c.LastSeenAt), ApprovedAt: nullTime(c.ApprovedAt)}
+			SuspectedDuplicates: []string{}, Tags: clientTagsOf(tags, c.ID),
+			LastSeen: nullTime(c.LastSeenAt), ApprovedAt: nullTime(c.ApprovedAt)}
 		for _, other := range byMachine[c.MachineID] {
 			if other != c.ID {
 				v.SuspectedDuplicates = append(v.SuspectedDuplicates, other)
@@ -65,6 +71,13 @@ func ClientViews(ctx context.Context, st *store.Store, h *hub.Hub, rows []store.
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+func clientTagsOf(all map[string][]store.ClientTag, id string) []store.ClientTag {
+	if t := all[id]; t != nil {
+		return t
+	}
+	return []store.ClientTag{}
 }
 
 func (s *Server) listClients(w http.ResponseWriter, r *http.Request, rc *reqCtx) error {

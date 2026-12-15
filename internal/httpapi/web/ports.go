@@ -82,6 +82,7 @@ func (s *Server) listPorts(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 		body := livePortsBody(snap, procs, exec, public)
 		stampLivePorts(body, listens, access)
 		stampSessionMaps(body, sessions)
+		sortLiveBody(body)
 		writeJSON(w, http.StatusOK, body)
 		return nil
 	}
@@ -90,6 +91,7 @@ func (s *Server) listPorts(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 	}
 	rows := withSessions(withServerListen(ServerPortRows(p, hub.ClientCtx(c).Protected), listens, access), sessions)
 	applyExec(rows, exec)
+	sortServerPorts(rows)
 	body := execFields(map[string]any{"source": "server", "revision": c.Revision, "ports": rows, "open_count": nil}, exec, public)
 	writeJSON(w, http.StatusOK, body)
 	return nil

@@ -36,6 +36,13 @@ function toGroup(name: string, rows: ProcRow[]): ProcGroup {
   }
 }
 
+/** One line of listener names. A repeated name includes its count. */
+export function procSummary(procs: ProcRow[] | null | undefined): string {
+  return groupProcs(procs)
+    .map((g) => (g.count > 1 ? `${g.name} ×${g.count}` : g.name))
+    .join(', ')
+}
+
 /** Collapse listeners that share a process name. Order follows the first sighting. */
 export function groupProcs(procs: ProcRow[] | null | undefined): ProcGroup[] {
   const order: string[] = []
