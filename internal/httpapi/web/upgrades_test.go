@@ -1,9 +1,12 @@
 package web
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -70,6 +73,39 @@ func TestUpgradePackagesAndDownload(t *testing.T) {
 	token := downloadToken(t, e, row.ID, pkg.ID)
 	if code := getDownload(t, e, token); code != http.StatusOK {
 		t.Fatalf("download: %d", code)
+	}
+}
+
+func TestUploadReleaseArchive(t *testing.T) {
+	e := newEnv(t)
+	adm := e.login("admin")
+	elf := elfBytes()
+	stem := "portguard-v1.4.3-aarch64-unknown-linux-musl"
+	body := releaseTar(t, stem, elf)
+	code, raw := postPackageFile(t, adm, stem+".tar.gz", body)
+	if code != http.StatusCreated {
+		t.Fatalf("upload: %d %s", code, raw)
+	}
+	var pkg PackageInfo
+	if err := json.Unmarshal([]byte(raw), &pkg); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(elf)
+	if pkg.Version != "1.4.3" || pkg.Arch != "arm64" || pkg.Filename != stem || pkg.Size != int64(len(elf)) || pkg.SHA256 != hex.EncodeToString(sum[:]) {
+		t.Fatalf("%+v", pkg)
+	}
+	stored, err := os.ReadFile(filepath.Join(filepath.Dir(e.deps.Cfg.Database), "upgrades", pkg.SHA256))
+	if err != nil || !bytes.Equal(stored, elf) {
+		t.Fatalf("stored %v %q", err, stored)
+	}
+	if code, raw = postPackageFile(t, adm, stem+".tar.gz", body); code != http.StatusConflict {
+		t.Fatalf("duplicate: %d %s", code, raw)
+	}
+	if code, raw = postPackage(t, adm, "9.9.9", "arm64", stem+".tar.gz", body); code != http.StatusBadRequest {
+		t.Fatalf("version mismatch: %d %s", code, raw)
+	}
+	if code, raw = postPackageFile(t, adm, "notes.tar.gz", releaseTar(t, stem, []byte("nope"))); code != http.StatusBadRequest {
+		t.Fatalf("not elf: %d %s", code, raw)
 	}
 }
 
@@ -186,12 +222,42 @@ func getDownload(t *testing.T, e *env, raw string) int {
 	return resp.StatusCode
 }
 
+func postPackageFile(t *testing.T, c *client, filename string, body []byte) (int, string) {
+	t.Helper()
+	return postPackage(t, c, "", "", filename, body)
+}
+
+func releaseTar(t *testing.T, stem string, elf []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	hdr := &tar.Header{Name: stem + "/portguard", Mode: 0o755, Size: int64(len(elf))}
+	if err := tw.WriteHeader(hdr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(elf); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
 func postPackage(t *testing.T, c *client, version, arch, filename string, body []byte) (int, string) {
 	t.Helper()
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
-	w.WriteField("version", version)
-	w.WriteField("arch", arch)
+	if version != "" {
+		w.WriteField("version", version)
+	}
+	if arch != "" {
+		w.WriteField("arch", arch)
+	}
 	part, err := w.CreateFormFile("file", filename)
 	if err != nil {
 		t.Fatal(err)

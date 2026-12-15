@@ -29,6 +29,9 @@ type PortRow struct {
 	ListenSince     *time.Time       `json:"listen_since"`
 	ClosedAt        *time.Time       `json:"closed_at"`
 	LastAccess      *time.Time       `json:"last_access"`
+	TCPEstablished  *int64           `json:"tcp_established,omitempty"`
+	UDPFlows        *int64           `json:"udp_flows,omitempty"`
+	SessionSources  *int64           `json:"session_sources,omitempty"`
 	Gone            bool             `json:"gone,omitempty"`
 	Exec            string           `json:"exec,omitempty"`
 	ExecDetail      string           `json:"exec_detail,omitempty"`
@@ -67,6 +70,10 @@ func (s *Server) listPorts(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 	if err != nil {
 		return err
 	}
+	sessions, err := s.Store.SessionPorts(r.Context(), c.ID)
+	if err != nil {
+		return err
+	}
 	if len(snap) > 0 {
 		var procs json.RawMessage
 		if live := s.Hub.LiveState(c.ID); live != nil {
@@ -74,13 +81,14 @@ func (s *Server) listPorts(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 		}
 		body := livePortsBody(snap, procs, exec, public)
 		stampLivePorts(body, listens, access)
+		stampSessionMaps(body, sessions)
 		writeJSON(w, http.StatusOK, body)
 		return nil
 	}
 	if perr != nil {
 		return perr
 	}
-	rows := withServerListen(ServerPortRows(p, hub.ClientCtx(c).Protected), listens, access)
+	rows := withSessions(withServerListen(ServerPortRows(p, hub.ClientCtx(c).Protected), listens, access), sessions)
 	applyExec(rows, exec)
 	body := execFields(map[string]any{"source": "server", "revision": c.Revision, "ports": rows, "open_count": nil}, exec, public)
 	writeJSON(w, http.StatusOK, body)

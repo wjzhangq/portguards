@@ -3,7 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, errMsg } from '@/api'
 import { fmtTime } from '@/format'
-import type { AccessEventRow, AccessEventsPage, AccessKind } from '@/types'
+import type { AccessEventRow, AccessEventsPage, AccessKind, SamplingHealth } from '@/types'
 
 const props = defineProps<{ clientId: string; approved: boolean; disabled: boolean }>()
 
@@ -11,6 +11,7 @@ const rows = ref<AccessEventRow[]>([])
 const loading = ref(false)
 const dropped = ref(0)
 const droppedAt = ref<string | null>(null)
+const health = ref<SamplingHealth | null>(null)
 const q = reactive({
   kind: '' as '' | AccessKind,
   ip: '',
@@ -43,6 +44,7 @@ function load() {
       page.total = r.total
       dropped.value = r.dropped
       droppedAt.value = r.dropped_at
+      health.value = r.sampling_health
     })
     .catch((e) => ElMessage.error(errMsg(e)))
     .finally(() => (loading.value = false))
@@ -73,10 +75,17 @@ onMounted(load)
       style="margin-bottom: 12px"
     />
     <el-alert
+      v-if="health"
+      :type="health.available && health.overruns === 0 ? 'info' : 'warning'"
+      :closable="false"
+      :title="`NFLOG ${health.available ? '可用' : '不可用'} · 组 ${health.nflog_group ?? '-'} · 访问采样 ${health.access_rate}/s · 访问事件${health.access_events_enabled ? '开启' : '关闭'} · 本周期 overrun ${health.overruns}（${fmtTime(health.reported_at)}）`"
+      style="margin-bottom: 12px"
+    />
+    <el-alert
       v-if="dropped > 0"
       type="warning"
       :closable="false"
-      :title="`最近一个上报周期有 ${dropped} 次采样因单端口来源已满未记录（${fmtTime(droppedAt)}）`"
+      :title="`最近一个上报周期有 ${dropped} 次采样无法归因（例如 NFLOG 缓冲区溢出）。来源表满时按最久未见淘汰，不计入这个数（${fmtTime(droppedAt)}）`"
       style="margin-bottom: 12px"
     />
     <p class="pg-muted pg-access-note">采样次数是内核限速后的计数，不是连接总数。客户端重启或断线期间的访问不会补传。</p>

@@ -110,7 +110,7 @@ func (s *Store) ListClients(ctx context.Context) ([]Client, error) {
 }
 
 // DeleteClient removes the client, its applications (cascade), stats history,
-// SSH events, sampled access events, outbound alerts and remembered port listen times.
+// SSH events, sampled access events, outbound alerts, telemetry and port listen times.
 func (s *Store) DeleteClient(ctx context.Context, id string) error {
 	for _, q := range []string{
 		`DELETE FROM stats WHERE client_id=?`,
@@ -119,6 +119,12 @@ func (s *Store) DeleteClient(ctx context.Context, id string) error {
 		`DELETE FROM access_overflow WHERE client_id=?`,
 		`DELETE FROM egress_events WHERE client_id=?`,
 		`DELETE FROM egress_overflow WHERE client_id=?`,
+		`DELETE FROM sample_events WHERE client_id=?`,
+		`DELETE FROM sample_overflow WHERE client_id=?`,
+		`DELETE FROM session_ports WHERE client_id=?`,
+		`DELETE FROM egress_summary WHERE client_id=?`,
+		`DELETE FROM sampling_health WHERE client_id=?`,
+		`DELETE FROM client_topology WHERE client_id=?`,
 		`DELETE FROM port_listen WHERE client_id=?`,
 		`DELETE FROM port_listen_baseline WHERE client_id=?`,
 	} {

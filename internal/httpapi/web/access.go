@@ -29,8 +29,17 @@ func (s *Server) accessEvents(w http.ResponseWriter, r *http.Request, rc *reqCtx
 	if err != nil {
 		return err
 	}
+	health, ok, err := s.Store.SamplingHealth(r.Context(), c.ID)
+	if err != nil {
+		return err
+	}
+	var sampling any
+	if ok {
+		sampling = health
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"total": total, "dropped": dropped, "dropped_at": nullTime(at), "events": events,
+		"sampling_health": sampling,
 	})
 	return nil
 }

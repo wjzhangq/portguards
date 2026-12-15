@@ -51,6 +51,10 @@ type Hello struct {
 	// Commands is nil when hello omitted the field (baseline set). An empty
 	// slice means the client accepts no remote commands.
 	Commands *[]string `json:"commands"`
+	// GatewayMACs and DockerNets are nil when hello omitted them. An empty
+	// array is a real report and replaces the stored side.
+	GatewayMACs json.RawMessage `json:"gateway_macs"`
+	DockerNets  json.RawMessage `json:"docker_nets"`
 }
 
 // upgradeCmd is a cmd whose command is upgrade (protocol.md 8.6).
@@ -267,4 +271,55 @@ type EgressEvent struct {
 type EgressEvents struct {
 	Dropped int64         `json:"dropped"`
 	Events  []EgressEvent `json:"events"`
+}
+
+// SampleEvent is one monitor-sample delta (protocol.md 7.8).
+type SampleEvent struct {
+	Port        int    `json:"port"`
+	IP          string `json:"ip"`
+	MAC         string `json:"mac,omitempty"`
+	Count       int64  `json:"count"`
+	Blacklisted int64  `json:"blacklisted"`
+	FirstSeen   string `json:"first_seen"`
+	LastSeen    string `json:"last_seen"`
+}
+
+// SamplesEvents is the body of a samples_events message. There is no reply.
+type SamplesEvents struct {
+	Dropped int64         `json:"dropped"`
+	Events  []SampleEvent `json:"events"`
+}
+
+// SessionPort is one listening port in a sessions_report (protocol.md 7.9).
+type SessionPort struct {
+	Port           int   `json:"port"`
+	TCPEstablished int64 `json:"tcp_established"`
+	UDP            int64 `json:"udp"`
+	Sources        int64 `json:"sources"`
+}
+
+// EgressDport is one destination port in an egress_summary.
+type EgressDport struct {
+	DPort       int   `json:"dport"`
+	NewTCP      int64 `json:"new_tcp"`
+	NewUDP      int64 `json:"new_udp"`
+	Established int64 `json:"established"`
+}
+
+// EgressSummary is the body of an egress_summary message (protocol.md 7.10).
+type EgressSummary struct {
+	IntervalSecs int64         `json:"interval_secs"`
+	NewTCP       int64         `json:"new_tcp"`
+	NewUDP       int64         `json:"new_udp"`
+	Established  int64         `json:"established"`
+	ByDPort      []EgressDport `json:"by_dport"`
+}
+
+// SamplingHealth is the body of a sampling_health message (protocol.md 7.11).
+type SamplingHealth struct {
+	Available           bool  `json:"available"`
+	NflogGroup          *int  `json:"nflog_group"`
+	AccessRate          int64 `json:"access_rate"`
+	AccessEventsEnabled bool  `json:"access_events_enabled"`
+	Overruns            int64 `json:"overruns"`
 }

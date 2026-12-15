@@ -60,6 +60,9 @@ func (s *Server) writeLongConns(w http.ResponseWriter, r *http.Request, clientID
 		if err := s.putOverflow(r, clientID, body); err != nil {
 			return err
 		}
+		if err := s.putSummary(r, clientID, body); err != nil {
+			return err
+		}
 	}
 	writeJSON(w, http.StatusOK, body)
 	return nil
@@ -71,8 +74,24 @@ func (s *Server) writeEgressEvents(w http.ResponseWriter, r *http.Request, clien
 		if err := s.putOverflow(r, clientID, body); err != nil {
 			return err
 		}
+		if err := s.putSummary(r, clientID, body); err != nil {
+			return err
+		}
 	}
 	writeJSON(w, http.StatusOK, body)
+	return nil
+}
+
+func (s *Server) putSummary(r *http.Request, clientID string, body map[string]any) error {
+	sum, ok, err := s.Store.EgressSummary(r.Context(), clientID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		body["summary"] = nil
+		return nil
+	}
+	body["summary"] = sum
 	return nil
 }
 

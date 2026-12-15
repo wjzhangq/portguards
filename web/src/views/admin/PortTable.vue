@@ -151,6 +151,17 @@ onMounted(load)
       <el-table-column label="协议" width="90">
         <template #default="{ row }: { row: PortRow }">{{ proto(row) }}</template>
       </el-table-column>
+      <el-table-column width="180">
+        <template #header>
+          <el-tooltip content="当前入站连接快照。TCP 为已建立连接，UDP 为流数量，源为不重复的来源 IPv4。回环和本机到本机不计入。" placement="top">
+            <span>当前连接</span>
+          </el-tooltip>
+        </template>
+        <template #default="{ row }: { row: PortRow }">
+          <span v-if="row.tcp_established == null && row.udp_flows == null">-</span>
+          <span v-else>TCP {{ row.tcp_established ?? 0 }} / UDP {{ row.udp_flows ?? 0 }} / 源 {{ row.session_sources ?? 0 }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="监听" width="90">
         <template #default="{ row }: { row: PortRow }">
           <el-tag v-if="row.open === true" size="small" type="success">监听中</el-tag>

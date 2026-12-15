@@ -98,6 +98,7 @@ func (s *Server) routes() {
 	s.route("POST /api/web/clients/{id}/revoke", admin, s.setApproval(hub.ActionRevoke))
 	s.route("GET /api/web/clients/{id}/ssh-events", admin, s.sshEvents)
 	s.route("GET /api/web/clients/{id}/access-events", admin, s.accessEvents)
+	s.route("GET /api/web/clients/{id}/sample-events", admin, s.sampleEvents)
 	s.route("GET /api/web/clients/{id}/egress-events", admin, s.egressEvents)
 	s.route("GET /api/web/egress-events", admin, s.listEgress)
 	s.route("GET /api/web/audit", admin, s.listAudit)

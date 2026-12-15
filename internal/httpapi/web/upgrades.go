@@ -137,8 +137,8 @@ func (s *Server) uploadPackage(w http.ResponseWriter, r *http.Request, rc *reqCt
 		return err
 	}
 	defer os.Remove(up.tmp)
-	if err := validateUpgradeELF(up.tmp); err != nil {
-		return badRequest("不是 portguard 可执行文件")
+	if err := normalizePackage(&up); err != nil {
+		return err
 	}
 	dst, err := s.packagePath(up.sha)
 	if err != nil {
@@ -184,10 +184,6 @@ func (s *Server) readPackageUpload(w http.ResponseWriter, r *http.Request) (pack
 		if tmp != "" {
 			os.Remove(tmp)
 		}
-		return packageUpload{}, err
-	}
-	if err := checkPackageMeta(up); err != nil {
-		os.Remove(tmp)
 		return packageUpload{}, err
 	}
 	up.tmp = tmp

@@ -32,11 +32,13 @@ type statsReport struct {
 }
 
 type event struct {
-	Event      string          `json:"event"`
-	Reason     string          `json:"reason"`
-	Error      string          `json:"error"`
-	NflogGroup *int            `json:"nflog_group"`
-	Interfaces json.RawMessage `json:"interfaces"`
+	Event       string          `json:"event"`
+	Reason      string          `json:"reason"`
+	Error       string          `json:"error"`
+	NflogGroup  *int            `json:"nflog_group"`
+	Interfaces  json.RawMessage `json:"interfaces"`
+	GatewayMACs json.RawMessage `json:"gateway_macs"`
+	DockerNets  json.RawMessage `json:"docker_nets"`
 }
 
 // Handler persists stats_report and event messages.
@@ -113,47 +115,76 @@ func (h *Handler) event(ctx context.Context, clientID string, data json.RawMessa
 		slog.Warn("invalid event", "client_id", clientID, "err", err)
 		return ""
 	}
-	f := store.Fields{}
-	var offline string
-	switch ev.Event {
-	case "sampling_unavailable", "sampling_available":
-		c, err := h.st.ClientByID(ctx, clientID)
-		if err != nil {
+	if ev.Event == "sampling_unavailable" || ev.Event == "sampling_available" {
+		f, ok := h.samplingCaps(ctx, clientID, ev)
+		if !ok {
 			return ""
 		}
-		caps := map[string]any{}
-		_ = json.Unmarshal(c.Capabilities, &caps)
-		if ev.Event == "sampling_available" {
-			caps["sampling"] = true
-			delete(caps, "sampling_unavailable")
-		} else {
-			caps["sampling"] = false
-			caps["sampling_unavailable"] = ev.Reason
-		}
-		b, _ := json.Marshal(caps)
-		f["capabilities"] = json.RawMessage(b)
+		return h.finishEvent(ctx, clientID, data, ev, f, "")
+	}
+	f, offline, known := h.applyEvent(ctx, clientID, ev)
+	if !known {
+		slog.Warn("unknown event", "client_id", clientID, "event", ev.Event)
+		return ""
+	}
+	return h.finishEvent(ctx, clientID, data, ev, f, offline)
+}
+
+func (h *Handler) samplingCaps(ctx context.Context, clientID string, ev event) (store.Fields, bool) {
+	c, err := h.st.ClientByID(ctx, clientID)
+	if err != nil {
+		return nil, false
+	}
+	caps := map[string]any{}
+	_ = json.Unmarshal(c.Capabilities, &caps)
+	if ev.Event == "sampling_available" {
+		caps["sampling"] = true
+		delete(caps, "sampling_unavailable")
+	} else {
+		caps["sampling"] = false
+		caps["sampling_unavailable"] = ev.Reason
+	}
+	b, _ := json.Marshal(caps)
+	return store.Fields{"capabilities": json.RawMessage(b)}, true
+}
+
+func (h *Handler) applyEvent(ctx context.Context, clientID string, ev event) (store.Fields, string, bool) {
+	f := store.Fields{}
+	switch ev.Event {
 	case "apply_failed":
 		f["alert"] = ev.Error
 	case "interfaces_changed":
 		if len(ev.Interfaces) > 0 && json.Valid(ev.Interfaces) {
 			f["interfaces"] = ev.Interfaces
 		}
+	case "topology_changed":
+		h.saveTopology(ctx, clientID, ev)
 	case "shutdown":
-		offline = "shutdown"
+		offline := "shutdown"
 		if ev.Reason != "" {
 			offline += ": " + ev.Reason
 		}
 		f["offline_reason"] = offline
+		return f, offline, true
 	default:
-		slog.Warn("unknown event", "client_id", clientID, "event", ev.Event)
-		return ""
+		return nil, "", false
 	}
+	return f, "", true
+}
+
+func (h *Handler) saveTopology(ctx context.Context, clientID string, ev event) {
+	if err := h.st.ApplyTopology(ctx, clientID, ev.GatewayMACs, ev.DockerNets, h.now()); err != nil {
+		slog.Error("save topology failed", "client_id", clientID, "err", err)
+	}
+}
+
+func (h *Handler) finishEvent(ctx context.Context, clientID string, data json.RawMessage, ev event, f store.Fields, offline string) string {
 	if len(f) > 0 {
 		if err := h.st.UpdateClientFields(ctx, clientID, f); err != nil {
 			slog.Error("apply event failed", "client_id", clientID, "event", ev.Event, "err", err)
 		}
 	}
-	if ev.Event != "interfaces_changed" {
+	if ev.Event != "interfaces_changed" && ev.Event != "topology_changed" {
 		h.al.Log(ctx, audit.Entry{Actor: audit.System, ClientID: clientID, Action: "event_" + ev.Event,
 			Detail: json.RawMessage(data), OK: ev.Event != "apply_failed"})
 	}
@@ -184,15 +215,22 @@ func (h *Handler) PurgeSSH(ctx context.Context, retention time.Duration) {
 	}
 }
 
-// PurgeAccess deletes sampled access events received before retention.
+// PurgeAccess deletes sampled access events and sample deltas received before retention.
 func (h *Handler) PurgeAccess(ctx context.Context, retention time.Duration) {
-	n, err := h.st.PurgeAccessEvents(ctx, h.now().Add(-retention))
+	before := h.now().Add(-retention)
+	n, err := h.st.PurgeAccessEvents(ctx, before)
 	if err != nil {
 		slog.Error("purge access events failed", "err", err)
+	} else if n > 0 {
+		slog.Info("purged old access events", "rows", n)
+	}
+	n, err = h.st.PurgeSampleEvents(ctx, before)
+	if err != nil {
+		slog.Error("purge sample events failed", "err", err)
 		return
 	}
 	if n > 0 {
-		slog.Info("purged old access events", "rows", n)
+		slog.Info("purged old sample events", "rows", n)
 	}
 }
 

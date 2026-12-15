@@ -19,6 +19,9 @@ type ClientView struct {
 	Live                *hub.Live `json:"live,omitempty"`
 	LastSeen            any       `json:"last_seen_at"`
 	ApprovedAt          any       `json:"approved_at"`
+	// Detected topology. Distinct from policy.gateway_macs.
+	GatewayMACs []string `json:"gateway_macs,omitempty"`
+	DockerNets  []string `json:"docker_nets,omitempty"`
 }
 
 // attachWarnings copies online policy warnings onto the list view.
@@ -106,11 +109,24 @@ func (s *Server) getClient(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 	for _, v := range views {
 		if v.ID == c.ID {
 			v.Live = s.Hub.LiveState(c.ID)
+			if err := s.attachTopology(r, &v); err != nil {
+				return err
+			}
 			writeJSON(w, http.StatusOK, v)
 			return nil
 		}
 	}
 	return errf(http.StatusNotFound, "not_found", "客户端不存在")
+}
+
+func (s *Server) attachTopology(r *http.Request, v *ClientView) error {
+	topo, err := s.Store.Topology(r.Context(), v.ID)
+	if err != nil {
+		return err
+	}
+	v.GatewayMACs = topo.GatewayMACs
+	v.DockerNets = topo.DockerNets
+	return nil
 }
 
 func (s *Server) patchClient(w http.ResponseWriter, r *http.Request, rc *reqCtx) error {

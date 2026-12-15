@@ -158,6 +158,8 @@ export interface ClientView {
   sync_state: SyncState
   suspected_duplicates: string[] | null
   live?: LiveState | null
+  gateway_macs?: string[]
+  docker_nets?: string[]
 }
 
 export interface PortRow {
@@ -177,6 +179,9 @@ export interface PortRow {
   listen_since?: string | null
   closed_at?: string | null
   last_access?: string | null
+  tcp_established?: number | null
+  udp_flows?: number | null
+  session_sources?: number | null
   gone?: boolean
   exec?: ExecStatus
   exec_detail?: string
@@ -297,11 +302,56 @@ export interface AccessEventRow {
   received_at: string
 }
 
+export interface SamplingHealth {
+  available: boolean
+  nflog_group: number | null
+  access_rate: number
+  access_events_enabled: boolean
+  overruns: number
+  reported_at: string
+}
+
 export interface AccessEventsPage {
   total: number
   dropped: number
   dropped_at: string | null
+  sampling_health: SamplingHealth | null
   events: AccessEventRow[] | null
+}
+
+export interface SampleEventRow {
+  id: number
+  port: number
+  ip: string
+  mac?: string
+  count: number
+  blacklisted: number
+  first_seen: string
+  last_seen: string
+  received_at: string
+}
+
+export interface SampleEventsPage {
+  total: number
+  dropped: number
+  dropped_at: string | null
+  events: SampleEventRow[] | null
+}
+
+export interface EgressDport {
+  dport: number
+  new_tcp: number
+  new_udp: number
+  established: number
+}
+
+export interface EgressSummary {
+  interval_secs: number
+  new_tcp: number
+  new_udp: number
+  established: number
+  by_dport: EgressDport[] | null
+  reported_at: string
 }
 
 export type EgressKind = 'ssh_brute_force' | 'long_conn'
@@ -348,6 +398,7 @@ export interface EgressEventsPage {
   total: number
   dropped: number
   dropped_at: string | null
+  summary?: EgressSummary | null
   events: EgressEventRow[] | null
   groups?: LongConnGroup[] | null
 }

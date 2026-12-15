@@ -18,8 +18,6 @@ const loading = ref(false)
 const importing = ref(false)
 const uploading = ref(false)
 const upgrading = ref(false)
-const version = ref('')
-const arch = ref<'amd64' | 'arm64'>('amd64')
 const file = ref<File | null>(null)
 const targetVersion = ref('')
 const force = ref(false)
@@ -36,6 +34,7 @@ let clientsLoaded = false
 let timer = 0
 
 const versions = computed(() => [...new Set(packages.value.map((p) => p.version))])
+const detected = computed(() => (file.value ? detectArchive(file.value.name) : null))
 const approved = computed(() => clients.value.filter((c) => c.approval === 'approved'))
 const clientByID = computed(() => new Map(clients.value.map((c) => [c.client_id, c])))
 
@@ -124,6 +123,17 @@ function onRemove() {
   file.value = null
 }
 
+function detectArchive(name: string): { version: string; arch: string } | null {
+  const base = name.split(/[/\\]/).pop() ?? ''
+  let stem = base
+  if (stem.endsWith('.tar.gz')) stem = stem.slice(0, -'.tar.gz'.length)
+  else if (stem.endsWith('.tgz')) stem = stem.slice(0, -'.tgz'.length)
+  else return null
+  const m = /^portguard-v([0-9A-Za-z][0-9A-Za-z._+-]*)-(x86_64|aarch64)-unknown-linux-musl$/.exec(stem)
+  if (!m || m[1].length > 64) return null
+  return { version: m[1], arch: m[2] === 'x86_64' ? 'amd64' : 'arm64' }
+}
+
 function clearFile() {
   file.value = null
   uploadRef.value?.clearFiles()
@@ -145,23 +155,17 @@ function importRelease() {
 }
 
 function uploadPackage() {
-  if (!version.value.trim()) {
-    ElMessage.warning('请填写版本号')
-    return
-  }
   if (!file.value) {
-    ElMessage.warning('请选择 portguard 可执行文件')
+    ElMessage.warning('请选择 tar.gz 发布包')
     return
   }
   const body = new FormData()
-  body.set('version', version.value.trim())
-  body.set('arch', arch.value)
   body.set('file', file.value, file.value.name)
   uploading.value = true
   postForm<UpgradePackage>('/packages', body)
-    .then(() => {
-      ElMessage.success('升级包已上传')
-      version.value = ''
+    .then((pkg) => {
+      ElMessage.success(`已上传 ${pkg.version}（${pkg.arch}）`)
+      if (!targetVersion.value) targetVersion.value = pkg.version
       clearFile()
       return loadPackages()
     })
@@ -314,20 +318,15 @@ onUnmounted(() => window.clearInterval(timer))
       <p class="pg-muted" style="margin-top: 0">
         从
         <a href="https://github.com/wjzhangq/portguard/releases" target="_blank" rel="noopener noreferrer">GitHub Release</a>
-        拉取 portguard 可执行文件。x86_64 记为 amd64，aarch64 记为 arm64，版本号是 tag 去掉开头的 v。客户端会直接运行下载到的文件。
+        拉取失败时，上传发布页里的
+        <span class="pg-mono">portguard-v版本-架构.tar.gz</span>。服务端解出其中的 portguard，并从文件名识别版本号。x86_64 记为 amd64，aarch64 记为 arm64。下发给客户端的仍是可执行文件。
       </p>
       <el-alert v-if="importResult" type="info" :closable="false" style="margin-bottom: 12px">
         <div v-for="item in importResult.results" :key="item.arch">
           {{ item.arch }}：{{ item.error || '已导入' }}
         </div>
       </el-alert>
-      <p class="pg-muted">也可以手动上传单个 portguard 可执行文件。</p>
       <div class="pg-upload">
-        <el-input v-model="version" placeholder="版本号，如 0.4.0" maxlength="64" style="width: 180px" />
-        <el-select v-model="arch" style="width: 120px">
-          <el-option label="amd64" value="amd64" />
-          <el-option label="arm64" value="arm64" />
-        </el-select>
         <el-upload
           ref="uploadRef"
           :auto-upload="false"
@@ -337,8 +336,10 @@ onUnmounted(() => window.clearInterval(timer))
           :on-remove="onRemove"
           :on-exceed="onExceed"
         >
-          <el-button>选择文件</el-button>
+          <el-button>选择 tar.gz</el-button>
         </el-upload>
+        <span v-if="detected" class="pg-muted">识别为 {{ detected.version }} · {{ detected.arch }}</span>
+        <span v-else-if="file" class="pg-muted">将按压缩包内的目录名识别版本</span>
         <el-button type="primary" :loading="uploading" @click="uploadPackage">上传</el-button>
       </div>
     </el-card>

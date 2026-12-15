@@ -217,6 +217,14 @@ onMounted(load)
         <el-descriptions-item label="网卡" :span="3">
           <NicList :interfaces="client.interfaces" detailed />
         </el-descriptions-item>
+        <el-descriptions-item label="检测到的网关" :span="3">
+          <span v-if="client.gateway_macs?.length" class="pg-mono">{{ client.gateway_macs.join(', ') }}</span>
+          <span v-else class="pg-muted">未检测到</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="Docker 网段" :span="3">
+          <span v-if="client.docker_nets?.length" class="pg-mono">{{ client.docker_nets.join(', ') }}</span>
+          <span v-else class="pg-muted">未检测到</span>
+        </el-descriptions-item>
         <el-descriptions-item label="别名" :span="2">
           <template v-if="editingRemark">
             <el-input v-model="remark" size="small" style="width: 260px" @keyup.enter="saveRemark" />

@@ -48,6 +48,9 @@ func (h *Hub) admit(c *Conn) (*store.Client, error) {
 	if err := h.st.UpdateClient(ctx, row); err != nil {
 		return nil, err
 	}
+	if err := h.st.ApplyTopology(ctx, row.ID, c.hello.GatewayMACs, c.hello.DockerNets, now); err != nil {
+		return nil, err
+	}
 	c.clientID = row.ID
 	h.mu.Lock()
 	if h.byMAC[c.hello.MAC] == c {

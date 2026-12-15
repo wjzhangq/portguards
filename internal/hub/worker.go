@@ -59,6 +59,14 @@ func (c *Conn) dispatch(ph *phase, env Envelope) {
 		c.h.handleAccessEvents(c, env)
 	case "egress_events":
 		c.h.handleEgressEvents(c, env)
+	case "samples_events":
+		c.h.handleSampleEvents(c, env)
+	case "sessions_report":
+		c.h.handleSessions(c, env)
+	case "egress_summary":
+		c.h.handleEgressSummary(c, env)
+	case "sampling_health":
+		c.h.handleSamplingHealth(c, env)
 	case "procs_report":
 		var rep ProcsReport
 		if err := json.Unmarshal(env.Data, &rep); err != nil || rep.Procs == nil || len(rep.Procs) > maxProcRows {

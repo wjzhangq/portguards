@@ -76,7 +76,11 @@ server:
 | C → S | `ssh_events`   | `ssh_ack`     | SSH 登录事件批量上报，见 7.5 节       |
 | S → C | `ssh_ack`      | 否            | 服务端确认已记录 SSH 事件             |
 | C → S | `access_events`| 否            | 访问事件批量上报，见 7.6 节           |
+| C → S | `samples_events`| 否           | monitor 采样增量上报，见 7.8 节       |
+| C → S | `sessions_report`| 否          | 入站会话摘要，见 7.9 节               |
 | C → S | `egress_events`| 否            | 对外异常告警批量上报，见 7.7 节       |
+| C → S | `egress_summary`| 否           | 出站流量摘要，见 7.10 节              |
+| C → S | `sampling_health`| 否          | NFLOG / 访问日志健康度，见 7.11 节    |
 | 双向  | `error`        | 否            | 协议级错误，通常随后关闭连接          |
 
 远程升级不是单独的消息类型。服务端用 `cmd`（`cmd` 为 `upgrade`）下发，客户端用 `cmd_result` 立即接受或拒绝，之后用 `event` 报告进度和终态，见 8.6 节。
@@ -200,6 +204,8 @@ server:
 | `mac`                   | 必填。`client_ip` 所在网卡的 MAC 地址，小写、冒号分隔。服务端用它唯一标识客户端 |
 | `client_ip`             | 必填。当前 WebSocket 连接的 TCP 本机地址（`getsockname`），即能连到服务端的网卡 IP。用于展示和审计 |
 | `interfaces`            | 可选。本机全部网卡（不含回环），仅供展示。变化时发送 `interfaces_changed` 事件 |
+| `gateway_macs`          | 可选。探测到的默认网关 MAC 与配置 `gateway_macs` 合并后的列表（小写、冒号分隔）。旧客户端省略该字段时，服务端保留上次的值。变化时发送 `topology_changed` 事件 |
+| `docker_nets`           | 可选。探测到的 Docker 桥接网段（`a.b.c.d/len`）。省略时服务端保留上次的值。变化时与 `gateway_macs` 一并出现在 `topology_changed` 中 |
 | `machine_id`            | `/etc/machine-id`，用于审计。同一 MAC 的 `machine_id` 变化时服务端标记“身份变化” |
 | `boot_id`               | `/proc/sys/kernel/random/boot_id`，变化表示主机重启过，统计计数器从 0 开始 |
 | `revision`              | 客户端最后一次应用的服务端策略修订号；从未同步过为 `0`       |
@@ -211,6 +217,10 @@ server:
 | `capabilities.ssh_audit` | 能否采集 SSH 登录事件；不能时附带 `ssh_audit_unavailable` 字符串说明原因 |
 | `capabilities.access_events` | 是否开启访问事件上报，见 7.6 节；需要 NFLOG 采样可用、`sample.access_rate > 0` 且配置了远程服务器 |
 | `capabilities.egress_events` | 是否上报对外异常告警，见 7.7 节；需要本地配置 `egress.enabled: true` 且 conntrack 事件订阅成功 |
+| `capabilities.samples_events` | 是否上报 monitor 采样增量，见 7.8 节；需要 NFLOG 采样可用 |
+| `capabilities.sessions_report` | 是否上报入站会话摘要，见 7.9 节（依赖 conntrack） |
+| `capabilities.egress_summary` | 是否上报出站流量摘要，见 7.10 节；与 `egress_events` 同条件 |
+| `capabilities.sampling_health` | 是否在每次 `stats_report` 后发送 `sampling_health`，见 7.11 节 |
 | `protected_ports`       | 本地配置的受保护端口，只读                                   |
 | `commands`              | 客户端接受的全部远程 `cmd` 名（见第 8 节），不含仅本地可用的 `whoami`、`reload`。`upgrade` 一直列出，能否真正升级仍看 `capabilities.upgrade`。每次连接都发送，服务端以最新一次 `hello` 为准。缺少该字段视为旧客户端，按基线集合处理：`list`、`stats`、`samples`、`config_get`、`list_ls`、`procs`、`egress`、`set_mode`、`set_mac_only`、`list_add`、`list_rm`、`sample_enable`、`sample_disable`、`sample_rate`、`sample_clear`、`upgrade` |
 | `agent_version`         | 必填。版本号本身，例如 `0.3.0`。与 `portguard --version` 打印的 `portguard 0.3.0` 里的版本号相同，不要带 `portguard ` 前缀 |
@@ -618,6 +628,7 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | `upgrade_succeeded`    | 新版本第一次 `sync_result` 成功之后                          | `upgrade_id`、`from`、`to` |
 | `upgrade_rolled_back`  | 回滚后的旧版本在 `welcome` 之后发送                          | `upgrade_id`、`from`、`to`、`stage`、`error` |
 | `interfaces_changed`   | 网卡或地址变化，合并 2 秒内的变化后发送                      | `interfaces`，结构同 `hello.interfaces` |
+| `topology_changed`     | 默认网关 MAC 或 Docker 桥接网段变化，合并 2 秒内的变化后发送 | `gateway_macs`、`docker_nets`，结构同 `hello` 同名字段 |
 
 服务端不回应 `event`。本地策略修改不走 `event`，走 `op`（见第 6 节）。
 
@@ -771,7 +782,7 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 
 | 字段 | 说明 |
 | ---- | ---- |
-| `dropped` | 本周期内因端口已满（`max_sources_per_port`）而被拒绝的新 `(kind, ip, mac)` 组合的采样次数，所有端口合计一个值。分块时只有第一块带实际值，后续块为 `0` |
+| `dropped` | 本周期内无法归因到具体 `(kind, ip, mac)` 的丢失次数（例如 NFLOG 套接字 `ENOBUFS` 溢出，或发送失败回灌时再次被挤出的条目），所有端口合计。分块时只有第一块带实际值，后续块为 `0` |
 | `events` | 访问事件数组，按 `port` 升序、同端口内按 `samples` 降序排列 |
 | `port` | 端口号 |
 | `kind` | `blacklist_drop` / `whitelist_miss` / `whitelist_accept` |
@@ -786,7 +797,7 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 
 - `samples` 是采样后的计数，不是原始总次数；原始总次数无法从客户端获知。服务端应将 `samples` 视为带固定速率的采样值，而非估计值。精确的每端口总次数（新建连接数）仍在 `stats_report` 的 `blacklisted` / `allowed` / `dropped` 字段中上报。
 - `sample_rate` 等于客户端配置的 `sample.access_rate`（默认 5 包/秒）。
-- 每个端口最多记录 `max_sources_per_port` 个不同的 `(kind, ip, mac)` 组合（默认 1000）。端口已满时，新组合的采样计入 `dropped`，已有组合继续累加。
+- 每个端口最多记录 `max_sources_per_port` 个不同的 `(kind, ip, mac)` 组合（默认 1000）。端口已满时按 LRU（最久未见）淘汰，与 monitor 采样一致；已有组合继续累加。淘汰不计入 `dropped`。
 - 事件仅存储在内存中；客户端重启或长时间断线后，期间的事件永久丢失。
 - 事件在每次 `stats_report` 时发送，与 `ssh_events` 不同，**不等待服务端应答**（`access_events` 消息无应答）。
 - 每条消息最多 1000 条事件，超出时分多条消息发送；只有第一条带实际的 `dropped`，后续为 `0`。本周期没有事件且 `dropped` 为 `0` 时不发送。
@@ -865,6 +876,127 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 | `dropped` | 因本地告警日志已满而淘汰的告警数 |
 | `unavailable` | 可选。conntrack 事件订阅失败的原因；此时 SSH 爆破检测不可用，长连接检测不受影响 |
 | `alerts` | 最近的告警，从旧到新，元素结构同上文 `events`。返回最新的 `limit` 条，默认 100 |
+
+### 7.8 `samples_events`
+
+monitor 端口采样来源的**增量**上报（相对 `pgctl samples` 使用的内存聚合不清除）。仅在远程会话已建立且 `capabilities.samples_events` 为 `true` 时记录；断线期间不缓存。不认识该消息的服务端直接忽略。
+
+```json
+{
+  "type": "samples_events",
+  "id": "se-1",
+  "ts": "2026-12-09T08:01:00Z",
+  "data": {
+    "dropped": 0,
+    "events": [
+      {
+        "port": 9000,
+        "ip": "198.51.100.23",
+        "mac": null,
+        "count": 12,
+        "blacklisted": 0,
+        "first_seen": "2026-12-09T08:00:10Z",
+        "last_seen": "2026-12-09T08:00:55Z"
+      }
+    ]
+  }
+}
+```
+
+| 字段 | 说明 |
+| ---- | ---- |
+| `dropped` | 本周期内因每端口来源上限被挤出 pending 的条数；分块时只有第一块带实际值 |
+| `events` | 按 `port` 升序、同端口内按 `count` 降序 |
+| 其余字段 | 同 8.4 节采样行（`ip` / `mac` / `count` / `blacklisted` / `first_seen` / `last_seen`） |
+
+- 每次 `stats_report` 之后发送，不等待应答；发送失败时未发出的事件回灌，随下次再发。
+- 每条消息最多 1000 条；没有事件且 `dropped` 为 0 时不发送。`dropped` 为 0 的后续块不得清掉第一块的值。
+- 网关 MAC 与 Docker 内网过滤规则同 `pgctl samples` / `access_events`。
+
+### 7.9 `sessions_report`
+
+入站会话摘要：对各监听端口统计 conntrack 中的入站连接。仅在 `capabilities.sessions_report` 为 `true` 时发送；每次 `stats_report` 之后发送一次。服务端只保留最新一份快照。
+
+```json
+{
+  "type": "sessions_report",
+  "id": "sr-1",
+  "ts": "2026-12-09T08:01:00Z",
+  "data": {
+    "ports": [
+      { "port": 22, "tcp_established": 3, "udp": 0, "sources": 2 },
+      { "port": 53, "tcp_established": 0, "udp": 5, "sources": 4 }
+    ]
+  }
+}
+```
+
+| 字段 | 说明 |
+| ---- | ---- |
+| `tcp_established` | 目的端口为该监听端口、目的地址为本机、状态为 ESTABLISHED 的 TCP 连接数 |
+| `udp` | 目的端口为该监听端口的 UDP 流数量 |
+| `sources` | 上述连接中不重复的源 IPv4 数 |
+| （回环 / 本机到本机） | 不计入 |
+
+`ports` 为空数组表示当前没有计入的入站会话。单条消息最多 4096 个端口，超出整条丢弃。
+
+### 7.10 `egress_summary`
+
+出站流量摘要：自上次上报以来新建的出站连接，以及当前 ESTABLISHED 出站 TCP 快照。仅在 `capabilities.egress_summary` 为 `true`（与 `egress_events` 同条件）时发送；每次 `stats_report` 之后发送。服务端只保留最新一份。
+
+```json
+{
+  "type": "egress_summary",
+  "id": "es-1",
+  "ts": "2026-12-09T08:01:00Z",
+  "data": {
+    "interval_secs": 60,
+    "new_tcp": 42,
+    "new_udp": 8,
+    "established": 15,
+    "by_dport": [
+      { "dport": 443, "new_tcp": 30, "new_udp": 0, "established": 10 },
+      { "dport": 53, "new_tcp": 0, "new_udp": 8, "established": 0 }
+    ]
+  }
+}
+```
+
+| 字段 | 说明 |
+| ---- | ---- |
+| `interval_secs` | 距上次 `take` 的秒数；进程内第一次为 `0` |
+| `new_tcp` / `new_udp` | 本周期内新建的出站 TCP / UDP 连接数（全部目的端口，不只 SSH） |
+| `established` | 最近一次 conntrack 扫描时仍为 ESTABLISHED 的出站 TCP 数 |
+| `by_dport` | 按活跃度（`new_tcp + new_udp + established`）取前 20 个目的端口 |
+
+“出站”判定同 7.7 节。本消息只做计数，不产生告警。
+
+### 7.11 `sampling_health`
+
+NFLOG / 访问日志健康度，每次 `stats_report` 之后发送（`capabilities.sampling_health` 恒为 `true`）。服务端只保留最新一份。`overruns` 独立于 `access_events.dropped`。
+
+```json
+{
+  "type": "sampling_health",
+  "id": "sh-1",
+  "ts": "2026-12-09T08:01:00Z",
+  "data": {
+    "available": true,
+    "nflog_group": 3,
+    "access_rate": 5,
+    "access_events_enabled": true,
+    "overruns": 0
+  }
+}
+```
+
+| 字段 | 说明 |
+| ---- | ---- |
+| `available` | NFLOG 是否可用（已绑定 group 且未停采） |
+| `nflog_group` | 当前 group；不可用时省略或为 `null` |
+| `access_rate` | 当前 `sample.access_rate` |
+| `access_events_enabled` | `available && access_rate > 0` |
+| `overruns` | 自上次上报以来 NFLOG 套接字 `ENOBUFS` 次数（不含 LRU 淘汰）；独立于 `access_events.dropped` |
 
 ## 8. 服务端指令
 
@@ -1296,6 +1428,7 @@ pgctl 的修改类命令和 `pgctl reload` 执行成功后，立即在本地生�
 - 管理员撤销批准或删除客户端后，服务端应立即以 `4004` 关闭该 MAC 的在线连接。
 - 服务端校验 `ssh_events` 的字段：`user` 最长 64 字节，`key_fingerprint` 最长 128 字节，IP 和端口格式合法，每批最多 500 条；不合法的事件丢弃并记录日志，其余照常保存和确认。
 - 服务端同样校验 `access_events` 中的 IP/MAC 格式、端口范围和 `kind` 取值。非法事件丢弃，其余照常保存。
+- 服务端校验 `samples_events`、`sessions_report`、`egress_summary` 和 `sampling_health` 的端口、IP/MAC 和非负计数。非法行丢弃，整批无法解析时丢弃该消息。`samples_events` 与 `sessions_report` 会将来源地址上报至服务端，保留策略与访问事件相同。
 - 服务端校验 `egress_events` 中 `dst` 的 IPv4 格式、`dport` 范围和 `kind` 取值。非法事件丢弃，其余照常保存。
 - 对外异常告警（`egress_events`）会把本机连接的外部目的地址上报至服务端，管理员应同样关注其隐私影响和保留策略。
 - 远程指令不能绕过本地安全约束：`protected_ports` 只能在本地修改，受保护端口不能设为 `deny`；网关 MAC 永远不能加入名单。策略指令里的 `force` 只能跳过 pgctl 中同样可以用 `--force` 跳过的确认。升级指令里的 `force` 只允许重新安装同一版本，不能跳过架构检查，也不能让不支持升级的进程执行升级。

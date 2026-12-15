@@ -18,6 +18,7 @@ import (
 	"github.com/wjzhangq/portguards/internal/config"
 	"github.com/wjzhangq/portguards/internal/hub"
 	"github.com/wjzhangq/portguards/internal/realip"
+	"github.com/wjzhangq/portguards/internal/reports"
 	"github.com/wjzhangq/portguards/internal/selfservice"
 	"github.com/wjzhangq/portguards/internal/store"
 )
@@ -65,6 +66,7 @@ func newEnvWithMail(t *testing.T, mailURL string) *env {
 	t.Cleanup(h.Shutdown)
 	self := selfservice.New(cfg.SelfService, st, h, al)
 	h.OnPolicyChanged = self.OnPolicyChanged
+	h.OnReport = reports.New(st, al).Hook
 	e.deps = &Deps{Cfg: &cfg, Store: st, Audit: al, Auth: auth.NewService(cfg.Auth, st, al), RealIP: rip, Hub: h,
 		Self: self, OnUserDeleted: self.RevokeUser}
 	e.deps.Auth.EnsureInitialAdmin(t.Context())

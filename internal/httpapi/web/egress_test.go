@@ -63,6 +63,10 @@ func TestEgressFeedGroupsLongConns(t *testing.T) {
 		map[string]any{"seq": 1, "kind": "long_conn", "dst": "198.51.100.10", "dport": 443,
 			"duration": 50, "ts": "2026-12-09T08:20:10Z"},
 	}})
+	a.Send("ssh_events", map[string]any{"events": []any{}})
+	b.Send("ssh_events", map[string]any{"events": []any{}})
+	expect(t, a, "ssh_ack")
+	expect(t, b, "ssh_ack")
 
 	var grouped struct {
 		Total   int `json:"total"`

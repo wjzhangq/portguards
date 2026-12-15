@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, errMsg } from '@/api'
 import { fmtTime } from '@/format'
-import type { ClientView, EgressEventRow, EgressEventsPage, EgressKind, EgressProc, LongConnGroup } from '@/types'
+import type { ClientView, EgressEventRow, EgressEventsPage, EgressKind, EgressProc, EgressSummary, LongConnGroup } from '@/types'
 import { clientLabel } from './clientLabel'
 
 const props = withDefaults(defineProps<{ clientId?: string; approved?: boolean; disabled?: boolean }>(), {
@@ -18,6 +18,7 @@ const machines = ref<ClientView[]>([])
 const loading = ref(false)
 const dropped = ref(0)
 const droppedAt = ref<string | null>(null)
+const summary = ref<EgressSummary | null>(null)
 const machineId = ref('')
 const q = reactive({
   kind: '' as '' | EgressKind,
@@ -58,6 +59,7 @@ function noteDropped(r: EgressEventsPage) {
   if (!props.clientId) return
   dropped.value = r.dropped
   droppedAt.value = r.dropped_at
+  if (r.summary !== undefined) summary.value = r.summary
 }
 
 function loadLong() {
@@ -153,6 +155,24 @@ onMounted(() => {
       title="客户端未开启对外异常告警。需要本地 egress.enabled 为 true，并且 conntrack 事件订阅成功。"
       style="margin-bottom: 12px"
     />
+    <el-alert
+      v-if="clientId && summary"
+      type="info"
+      :closable="false"
+      :title="`最近 ${summary.interval_secs} 秒出站：新建 TCP ${summary.new_tcp}，新建 UDP ${summary.new_udp}，当前已建立 ${summary.established}（${fmtTime(summary.reported_at)}）`"
+      style="margin-bottom: 12px"
+    />
+    <el-table
+      v-if="clientId && summary?.by_dport?.length"
+      :data="summary.by_dport"
+      size="small"
+      style="margin-bottom: 12px"
+    >
+      <el-table-column label="目的端口" prop="dport" width="100" />
+      <el-table-column label="新建 TCP" prop="new_tcp" width="100" />
+      <el-table-column label="新建 UDP" prop="new_udp" width="100" />
+      <el-table-column label="已建立" prop="established" width="100" />
+    </el-table>
     <el-alert
       v-if="clientId && dropped > 0"
       type="warning"

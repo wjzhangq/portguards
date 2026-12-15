@@ -124,6 +124,34 @@ func TestPurgeAccess(t *testing.T) {
 	if dropped, _, _ := st.AccessOverflow(ctx, id); dropped != 0 {
 		t.Fatalf("overflow %d", dropped)
 	}
+	sample := store.SampleEvent{Port: 80, IP: "1.2.3.4", Count: 1, FirstSeen: old, LastSeen: old, ReceivedAt: old}
+	if err := st.AddSampleEvents(ctx, id, []store.SampleEvent{sample}, 2, old, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	h.PurgeAccess(ctx, 7*24*time.Hour)
+	if _, total, _ := st.QuerySampleEvents(ctx, id, store.SampleFilter{}); total != 0 {
+		t.Fatalf("sample rows %d", total)
+	}
+	if dropped, _, _ := st.SampleOverflow(ctx, id); dropped != 0 {
+		t.Fatalf("sample overflow %d", dropped)
+	}
+}
+
+func TestTopologyEvent(t *testing.T) {
+	h, st, id := setup(t)
+	ctx := context.Background()
+	before, _, _ := audit.New(st).Query(ctx, store.AuditFilter{ClientID: id, Limit: 10})
+	h.Process(ctx, id, "event", json.RawMessage(`{"event":"topology_changed","gateway_macs":["AA:BB:CC:DD:EE:01"],"docker_nets":["172.17.0.1/16"]}`))
+	h.Process(ctx, id, "event", json.RawMessage(`{"event":"topology_changed","docker_nets":["10.1.0.0/16"]}`))
+	topo, err := st.Topology(ctx, id)
+	if err != nil || len(topo.GatewayMACs) != 1 || topo.GatewayMACs[0] != "aa:bb:cc:dd:ee:01" ||
+		len(topo.DockerNets) != 1 || topo.DockerNets[0] != "10.1.0.0/16" {
+		t.Fatalf("topology: %+v %v", topo, err)
+	}
+	after, _, _ := audit.New(st).Query(ctx, store.AuditFilter{ClientID: id, Limit: 10})
+	if len(after) != len(before) {
+		t.Fatalf("topology was audited: before %d after %d", len(before), len(after))
+	}
 }
 
 func TestPurgeEgress(t *testing.T) {
