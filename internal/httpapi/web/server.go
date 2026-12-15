@@ -76,6 +76,7 @@ func (s *Server) routes() {
 	s.route("GET /api/web/clients/{id}", admin, s.getClient)
 	s.route("PATCH /api/web/clients/{id}", admin, s.patchClient)
 	s.route("DELETE /api/web/clients/{id}", admin, s.deleteClient)
+	s.tagRoutes()
 	s.route("GET /api/web/clients/{id}/ports", admin, s.listPorts)
 	s.route("GET /api/web/clients/{id}/ports/{port}", admin, s.getPort)
 	s.route("DELETE /api/web/clients/{id}/ports/{port}", admin, s.deletePort)
@@ -112,4 +113,15 @@ func (s *Server) routes() {
 	s.mux.Handle("/api/web/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "接口不存在")
 	}))
+}
+
+func (s *Server) tagRoutes() {
+	s.route("PUT /api/web/clients/{id}/tags", admin, s.putClientTags)
+	s.route("GET /api/web/tag-groups", admin, s.listTagGroups)
+	s.route("POST /api/web/tag-groups", admin, s.createTagGroup)
+	s.route("PATCH /api/web/tag-groups/{id}", admin, s.patchTagGroup)
+	s.route("DELETE /api/web/tag-groups/{id}", admin, s.deleteTagGroup)
+	s.route("POST /api/web/tag-groups/{id}/values", admin, s.createTagValue)
+	s.route("PATCH /api/web/tag-values/{id}", admin, s.patchTagValue)
+	s.route("DELETE /api/web/tag-values/{id}", admin, s.deleteTagValue)
 }

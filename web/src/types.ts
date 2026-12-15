@@ -124,6 +124,30 @@ export interface Interface {
   kind?: string
 }
 
+export interface ClientTag {
+  group_id: number
+  group: string
+  multi: boolean
+  value_id: number
+  value: string
+}
+
+export interface TagValue {
+  id: number
+  group_id: number
+  name: string
+  count: number
+  created_at: string
+}
+
+export interface TagGroup {
+  id: number
+  name: string
+  multi: boolean
+  created_at: string
+  values: TagValue[] | null
+}
+
 export interface ClientView {
   client_id: string
   mac: string
@@ -160,6 +184,7 @@ export interface ClientView {
   live?: LiveState | null
   gateway_macs?: string[]
   docker_nets?: string[]
+  tags: ClientTag[] | null
 }
 
 export interface PortRow {
