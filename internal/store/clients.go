@@ -48,12 +48,14 @@ type Client struct {
 	LastSeenAt      time.Time       `json:"last_seen_at"`
 	// Commands is the last hello.commands array. Nil means the field was absent.
 	Commands json.RawMessage `json:"commands"`
+	// MetricsIntervalSecs is the host-metrics push interval: 0, 300, or 3600.
+	MetricsIntervalSecs int `json:"metrics_interval_secs"`
 }
 
 const clientCols = `id, mac, approval, approved_by, approved_at, client_ip, machine_id, hostname, agent_version, arch,
 	kernel, interfaces, capabilities, protected_ports, remote_addr, remark, self_service, policy, has_policy,
 	revision, applied_revision, acked_seq, ssh_acked_seq, ssh_dropped, sync_error, alert, offline_reason,
-	created_at, last_seen_at, commands`
+	created_at, last_seen_at, commands, metrics_interval_secs`
 
 func scanClient(r scanner) (*Client, error) {
 	var c Client
@@ -64,7 +66,7 @@ func scanClient(r scanner) (*Client, error) {
 	if err := r.Scan(&c.ID, &c.MAC, &c.Approval, &c.ApprovedBy, &approved, &c.ClientIP, &c.MachineID, &c.Hostname,
 		&c.AgentVersion, &c.Arch, &c.Kernel, &ifs, &caps, &pp, &c.RemoteAddr, &c.Remark, &c.SelfService, &pol, &c.HasPolicy,
 		&c.Revision, &c.AppliedRevision, &c.AckedSeq, &c.SSHAckedSeq, &c.SSHDropped, &c.SyncError, &c.Alert,
-		&c.OfflineReason, &created, &seen, &commands); err != nil {
+		&c.OfflineReason, &created, &seen, &commands, &c.MetricsIntervalSecs); err != nil {
 		return nil, mapErr(err)
 	}
 	c.Interfaces, c.Capabilities, c.ProtectedPorts, c.Policy = []byte(ifs), []byte(caps), []byte(pp), []byte(pol)
@@ -107,7 +109,7 @@ func (s *Store) CreateClient(ctx context.Context, c *Client) error {
 		c.Approval = ApprovalPending
 	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO clients (`+clientCols+`)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, c.args()...)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, c.args()...)
 	return mapErr(err)
 }
 
@@ -117,7 +119,8 @@ func (c *Client) args() []any {
 		c.AgentVersion, c.Arch, c.Kernel, orJSON(c.Interfaces, "[]"), orJSON(c.Capabilities, "{}"),
 		orJSON(c.ProtectedPorts, "[]"), c.RemoteAddr, c.Remark, b2i(c.SelfService), orJSON(c.Policy, "{}"),
 		b2i(c.HasPolicy), c.Revision, c.AppliedRevision, c.AckedSeq, c.SSHAckedSeq, c.SSHDropped, c.SyncError,
-		c.Alert, c.OfflineReason, c.CreatedAt.Unix(), nt(c.LastSeenAt), commandsArg(c.Commands)}
+		c.Alert, c.OfflineReason, c.CreatedAt.Unix(), nt(c.LastSeenAt), commandsArg(c.Commands),
+		c.MetricsIntervalSecs}
 }
 
 // commandsArg stores NULL when hello omitted commands.

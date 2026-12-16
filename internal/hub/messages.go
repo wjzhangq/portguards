@@ -109,12 +109,13 @@ func upgradeCapability(raw json.RawMessage) *bool {
 }
 
 type Welcome struct {
-	Protocol          int    `json:"protocol"`
-	ClientID          string `json:"client_id"`
-	AckedSeq          int64  `json:"acked_seq"`
-	SSHAckedSeq       int64  `json:"ssh_acked_seq"`
-	StatsIntervalSecs int    `json:"stats_interval_secs"`
-	SnapshotRequired  bool   `json:"snapshot_required,omitempty"`
+	Protocol            int    `json:"protocol"`
+	ClientID            string `json:"client_id"`
+	AckedSeq            int64  `json:"acked_seq"`
+	SSHAckedSeq         int64  `json:"ssh_acked_seq"`
+	StatsIntervalSecs   int    `json:"stats_interval_secs"`
+	MetricsIntervalSecs int    `json:"metrics_interval_secs"`
+	SnapshotRequired    bool   `json:"snapshot_required,omitempty"`
 }
 
 // Pending answers the hello of a MAC that is not approved (protocol.md 3.3).

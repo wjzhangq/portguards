@@ -72,8 +72,12 @@ func (s *Server) routes() {
 	s.route("PUT /api/web/users/{itcode}/admin", admin, s.setAdmin)
 	s.route("DELETE /api/web/users/{itcode}", admin, s.deleteUser)
 
+	s.route("GET /api/web/metrics", admin, s.listMetrics)
 	s.route("GET /api/web/clients", admin, s.listClients)
 	s.route("GET /api/web/clients/{id}", admin, s.getClient)
+	s.route("GET /api/web/clients/{id}/metrics", admin, s.getMetrics)
+	s.route("PUT /api/web/clients/{id}/metrics/interval", admin, s.setMetricsInterval)
+	s.route("POST /api/web/clients/{id}/metrics/query", admin, s.queryMetrics)
 	s.route("PATCH /api/web/clients/{id}", admin, s.patchClient)
 	s.route("DELETE /api/web/clients/{id}", admin, s.deleteClient)
 	s.tagRoutes()
