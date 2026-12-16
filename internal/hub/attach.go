@@ -163,7 +163,8 @@ func (h *Hub) attach(c *Conn) (*phase, error) {
 	}
 	c.admitted.Store(true)
 	_, err = c.send("welcome", c.helloID, Welcome{Protocol: ProtocolVersion, ClientID: row.ID, AckedSeq: row.AckedSeq,
-		SSHAckedSeq: row.SSHAckedSeq, StatsIntervalSecs: h.opts.StatsInterval, SnapshotRequired: ph.snapshot})
+		SSHAckedSeq: row.SSHAckedSeq, StatsIntervalSecs: h.opts.StatsInterval,
+		MetricsIntervalSecs: row.MetricsIntervalSecs, SnapshotRequired: ph.snapshot})
 	return ph, err
 }
 

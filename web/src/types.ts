@@ -553,3 +553,89 @@ export interface ProcFindReport {
   names: string[]
   machines: ProcMachine[]
 }
+
+export interface MetricsRow {
+  client_id: string
+  hostname: string
+  client_ip: string
+  remark: string
+  mac: string
+  online: boolean
+  interval_secs: number
+  supports_metrics: boolean
+  supports_interval: boolean
+  collected_at: string | null
+  load1: number | null
+  load5: number | null
+  load15: number | null
+  mem_usage: number | null
+  gpu_usage: number | null
+  disk_usage: number | null
+  rx_bytes_today: number | null
+  tx_bytes_today: number | null
+}
+
+export interface MetricsFS {
+  mount: string
+  fstype: string
+  dev: string
+  size_bytes: number
+  used_bytes: number
+  avail_bytes: number
+}
+
+export interface MetricsBlock {
+  name: string
+  size_bytes: number
+}
+
+export interface MetricsNIC {
+  name: string
+  rx_bytes: number
+  tx_bytes: number
+  rx_bps: number | null
+  tx_bps: number | null
+}
+
+export interface MetricsGPU {
+  index: number
+  name: string
+  mem_total_bytes: number
+  mem_used_bytes: number
+  power_watts: number | null
+  power_limit_watts: number | null
+}
+
+export interface MetricsDetail {
+  client_id: string
+  collected_at: string
+  load1: number
+  load5: number
+  load15: number
+  cpu_usage: number | null
+  mem_usage: number | null
+  mem_total_bytes: number
+  mem_available_bytes: number
+  swap_total_bytes: number
+  swap_free_bytes: number
+  disk_usage: number | null
+  disk_hardware_bytes: number
+  disk_size_bytes: number
+  disk_used_bytes: number
+  disk_avail_bytes: number
+  disk_read_bps: number | null
+  disk_write_bps: number | null
+  gpu_usage: number | null
+  rx_bytes: number
+  tx_bytes: number
+  rx_bps: number | null
+  tx_bps: number | null
+  rx_bytes_today: number
+  tx_bytes_today: number
+  day: string
+  boot_id: string
+  filesystems: MetricsFS[]
+  block_devices: MetricsBlock[]
+  nics: MetricsNIC[]
+  gpus: MetricsGPU[]
+}

@@ -81,6 +81,7 @@ server:
 | C → S | `egress_events`| 否            | 对外异常告警批量上报，见 7.7 节       |
 | C → S | `egress_summary`| 否           | 出站流量摘要，见 7.10 节              |
 | C → S | `sampling_health`| 否          | NFLOG / 访问日志健康度，见 7.11 节    |
+| C → S | `metrics_report` | 否            | 主机监控快照，见 7.12 节              |
 | 双向  | `error`        | 否            | 协议级错误，通常随后关闭连接          |
 
 远程升级不是单独的消息类型。服务端用 `cmd`（`cmd` 为 `upgrade`）下发，客户端用 `cmd_result` 立即接受或拒绝，之后用 `event` 报告进度和终态，见 8.6 节。
@@ -222,7 +223,7 @@ server:
 | `capabilities.egress_summary` | 是否上报出站流量摘要，见 7.10 节；与 `egress_events` 同条件 |
 | `capabilities.sampling_health` | 是否在每次 `stats_report` 后发送 `sampling_health`，见 7.11 节 |
 | `protected_ports`       | 本地配置的受保护端口，只读                                   |
-| `commands`              | 客户端接受的全部远程 `cmd` 名（见第 8 节），不含仅本地可用的 `whoami`、`reload`。`upgrade` 一直列出，能否真正升级仍看 `capabilities.upgrade`。每次连接都发送，服务端以最新一次 `hello` 为准。缺少该字段视为旧客户端，按基线集合处理：`list`、`stats`、`samples`、`config_get`、`list_ls`、`procs`、`egress`、`set_mode`、`set_mac_only`、`list_add`、`list_rm`、`sample_enable`、`sample_disable`、`sample_rate`、`sample_clear`、`upgrade` |
+| `commands`              | 客户端接受的全部远程 `cmd` 名（见第 8 节），不含仅本地可用的 `whoami`、`reload`。`upgrade` 一直列出，能否真正升级仍看 `capabilities.upgrade`。每次连接都发送，服务端以最新一次 `hello` 为准。缺少该字段视为旧客户端，按基线集合处理：`list`、`stats`、`samples`、`config_get`、`list_ls`、`procs`、`egress`、`set_mode`、`set_mac_only`、`list_add`、`list_rm`、`sample_enable`、`sample_disable`、`sample_rate`、`sample_clear`、`upgrade`。`metrics` 和 `metrics_interval` 不在基线集合中，见 8.8 节 |
 | `agent_version`         | 必填。版本号本身，例如 `0.3.0`。与 `portguard --version` 打印的 `portguard 0.3.0` 里的版本号相同，不要带 `portguard ` 前缀 |
 | `arch`                  | 必填。编译目标，只能是 `amd64` 或 `arm64`。`x86_64-unknown-linux-musl` 报 `amd64`，`aarch64-unknown-linux-musl` 报 `arm64`。不要报 `uname -m` 的 `x86_64` 或 `aarch64`。缺字段、空字符串或其他取值时，服务端把该客户端视为不支持远程升级 |
 | `capabilities.upgrade`  | 能否替换自身二进制，见 8.6 节。只有同时满足「由 systemd 启动」（进程环境里有 `INVOCATION_ID`）和「可执行文件所在目录可写」时才为 `true`。为 `false` 时必须带 `upgrade_unavailable`，内容是原因，例如 `not running under systemd` 或 `executable directory is not writable`。服务端只在该项为 `true` 且 `arch` 为 `amd64` 或 `arm64` 时提供升级 |
@@ -241,6 +242,7 @@ server:
     "acked_seq": 125,
     "ssh_acked_seq": 2040,
     "stats_interval_secs": 60,
+    "metrics_interval_secs": 0,
     "snapshot_required": false
   }
 }
@@ -251,6 +253,8 @@ server:
 `ssh_acked_seq` 是服务端已保存的该客户端最大 SSH 事件序号，客户端随后补传 `seq` 大于它的事件，见 7.5 节。
 
 `snapshot_required` 为 `true` 时表示服务端没有该客户端的策略，见 3.4 节。省略等同于 `false`。
+
+`metrics_interval_secs` 是该客户端的主机监控主动上报间隔，只能是 `0`、`300` 或 `3600` 秒。`0` 表示不发送 `metrics_report`。客户端每次收到 `welcome` 后按这个值重置定时器。旧客户端忽略不认识的字段。
 
 服务端不支持客户端的 `protocol` 时，发送 `error`（`code: unsupported_protocol`，`data.supported: [1]`）后以 `4008` 关闭。
 
@@ -998,6 +1002,76 @@ NFLOG / 访问日志健康度，每次 `stats_report` 之后发送（`capabiliti
 | `access_events_enabled` | `available && access_rate > 0` |
 | `overruns` | 自上次上报以来 NFLOG 套接字 `ENOBUFS` 次数（不含 LRU 淘汰）；独立于 `access_events.dropped` |
 
+### 7.12 `metrics_report`
+
+主机监控快照。`metrics_interval_secs` 大于 0 时，客户端按该间隔主动发送；为 0 时不主动发送。服务端也可以用 `metrics` 指令随时要一份，见 8.8 节。两种途径的数据字段相同。服务端只保留每台最新一份，不保存历史。不认识该消息的服务端直接忽略。
+
+上报和查询都不为了凑差值而睡眠。守护进程在内存里保留上一份 `/proc/stat`、磁盘扇区和网卡字节计数；没有上一份时，`cpu.usage` 和各速率为 `null`。每一次采集（定时上报或 `metrics` 查询）都用当前读数更新这份记忆。查询不重置上报定时器，但会挪动差值的起点，因此下一次速率覆盖的是「距上一次采集」的时间，不一定等于汇报间隔。CPU 的 `total` 增量为 0，或速率的时间间隔为 0 时，对应字段为 `null`。
+
+```json
+{
+  "type": "metrics_report",
+  "id": "hm-1",
+  "ts": "2026-12-16T02:00:00Z",
+  "data": {
+    "collected_at": "2026-12-16T02:00:00Z",
+    "boot_id": "b7e3...",
+    "cpu": { "load1": 0.12, "load5": 0.2, "load15": 0.18, "usage": 0.34 },
+    "memory": { "total_bytes": 8000000000, "available_bytes": 2000000000 },
+    "swap": { "total_bytes": 4000000000, "free_bytes": 4000000000 },
+    "disks": {
+      "hardware_bytes": 512000000000,
+      "read_bps": 4096,
+      "write_bps": 8192,
+      "filesystems": [
+        {
+          "mount": "/", "fstype": "ext4", "dev": "8:1",
+          "size_bytes": 80000000000, "used_bytes": 20000000000, "avail_bytes": 56000000000
+        }
+      ],
+      "block_devices": [{ "name": "sda", "size_bytes": 512000000000 }]
+    },
+    "network": {
+      "rx_bytes": 1000, "tx_bytes": 500,
+      "rx_bps": 100, "tx_bps": 40,
+      "rx_bytes_today": 100, "tx_bytes_today": 40,
+      "day": "2026-12-16",
+      "nics": [
+        { "name": "eth0", "rx_bytes": 1000, "tx_bytes": 500, "rx_bps": 100, "tx_bps": 40 }
+      ]
+    },
+    "gpus": [
+      {
+        "index": 0, "name": "NVIDIA GeForce RTX 4090",
+        "mem_total_bytes": 25769803776, "mem_used_bytes": 1073741824,
+        "power_watts": 42.5, "power_limit_watts": 450
+      }
+    ]
+  }
+}
+```
+
+| 字段 | 说明 |
+| ---- | ---- |
+| `collected_at` | 采集时刻，RFC 3339 |
+| `boot_id` | `/proc/sys/kernel/random/boot_id`，可省略 |
+| `cpu.load1` / `load5` / `load15` | `/proc/loadavg` 前三列 |
+| `cpu.usage` | `1 - Δ(idle+iowait) / Δtotal`。`total` 只加 `user + nice + system + idle + iowait + irq + softirq + steal`（`guest` 已含在 `user` 里，不要再加）。没有上一份采样时为 `null` |
+| `memory` | `/proc/meminfo` 的 `MemTotal`、`MemAvailable`，单位是 kB，上报前乘 1024 变成字节 |
+| `swap` | `SwapTotal`、`SwapFree`，同样从 kB 换成字节 |
+| `disks.hardware_bytes` | `/sys/block/*/size` 乘 512。排除名字以 `loop`、`ram`、`zram`、`dm-` 开头的块设备。`/sys/block` 下列出的是整盘，不含分区 |
+| `disks.filesystems` | `/proc/self/mountinfo` 配合 `statvfs`。`fstype` 只能是 `ext4`、`xfs`、`btrfs`、`zfs`、`f2fs`。按 `st_dev` 去重，同一设备保留路径更短的挂载点。`size_bytes = f_blocks * f_frsize`，`used_bytes = (f_blocks - f_bfree) * f_frsize`，`avail_bytes = f_bavail * f_frsize`。`dev` 为 `major:minor` |
+| `disks.read_bps` / `write_bps` | `/proc/diskstats` 里，名字属于上面整盘集合的行。第 6 列是读扇区、第 10 列是写扇区（从 1 开始数，第 3 列是设备名），每扇区按 512 字节。速率是两次采样的差值除以间隔。没有上一份时为 `null`。不要把分区行再加一遍 |
+| `network` | `/proc/net/dev` 或 `/sys/class/net/*/statistics/{rx,tx}_bytes`。排除 `lo`，以及名字以 `veth`、`docker`、`br-`、`virbr`、`cni`、`flannel`、`cali`、`kube`、`tun`、`tap`、`wg`、`dummy` 开头的网卡。累计值是当前合计，速率是差值；没有上一份时速率为 `null` |
+| `rx_bytes_today` / `tx_bytes_today` / `day` | 客户端本地时区当天的物理网卡入站、出站字节。`day` 为 `YYYY-MM-DD`。日基准要落在本机，守护进程重启后续计。`boot_id` 变化，或合计计数变小（回绕、网卡消失）时，把基准改成当前合计，当天已累计的部分从这一刻重新算 |
+| `gpus` | 没有 NVIDIA、`nvidia-smi` 超时或失败时为 `[]`，这次上报仍然成功。有卡时执行 `nvidia-smi --query-gpu=index,name,memory.total,memory.used,power.draw,power.limit --format=csv,noheader,nounits`，超时 3 秒。显存按 MiB 乘 `1024 * 1024` 换成字节。`power_watts` 和 `power_limit_watts` 读不到时为 `null` |
+
+内存、磁盘、显存的使用率由服务端按字节计算，客户端不必上报这三个百分比：内存是 `1 - available/total`，磁盘是各文件系统 `Σused / Σsize`（按文件系统算，不能按物理盘算），显存是 `Σmem_used / Σmem_total`。分母为 0 或没有 GPU 时，服务端把对应百分比留空。
+
+数组上限：文件系统、块设备、网卡各 64 条，GPU 16 条。超出、字节数为负、`cpu.usage` 不在 0 到 1、或文件系统类型不对时，服务端丢弃整份报文，不替换已保存的快照。
+
+把间隔从 0 改成非 0 只启动定时器，不立刻补发一份。
+
 ## 8. 服务端指令
 
 ### 8.1 `cmd` 与 `cmd_result`
@@ -1035,7 +1109,7 @@ NFLOG / 访问日志健康度，每次 `stats_report` 之后发送（`capabiliti
 ```
 
 - `cmd` 和 `args` 的字段与 `src/proto.rs` 的 `Request` 一致：`cmd` 是变体名（snake_case），`args` 是变体的字段。`upgrade` 是例外，它不在 `Request` 里，字段见 8.6 节。
-- `revision` 只用于修改类指令，必须等于客户端当前修订号加 1，见第 6 节。`upgrade` 不带 `revision`，也不改修订号。
+- `revision` 只用于修改类指令，必须等于客户端当前修订号加 1，见第 6 节。`upgrade`、`metrics`、`metrics_interval` 不带 `revision`，也不改修订号。
 - `operator` 是服务端操作人，写入客户端审计日志，调用方记为 `remote:<operator>`。
 - `cmd_result.data` 对应 pgctl 的 `Response`：`ok`、`error`、`messages`，查询结果放在 `result` 中，结构同 `proto.rs` 的 `Data`。
 - `revision` 是执行后客户端的当前修订号。
@@ -1056,6 +1130,7 @@ NFLOG / 访问日志健康度，每次 `stats_report` 之后发送（`capabiliti
 | `procs`      | `port?`                               | `procs`，行结构同 `ProcRow`，见 8.5 节         |
 | `egress`     | `limit?`                              | `egress`，结构同 `EgressInfo`，见 7.7 节       |
 | `proc_find`  | `names: [string]`                     | `proc_find`，见 8.7 节                         |
+| `metrics`    | 无                                    | `metrics`，字段同 7.12 节的 `data`，见 8.8 节  |
 
 ### 8.3 修改类指令
 
@@ -1419,6 +1494,32 @@ NFLOG / 访问日志健康度，每次 `stats_report` 之后发送（`capabiliti
 - `start_time` = `/proc/stat` 的 `btime` + `/proc/<pid>/stat` 第 22 字段 `starttime`（单位 clock tick）/ `sysconf(_SC_CLK_TCK)`。`(pid, start_time)` 唯一标识一个进程实例，PID 被复用时可以区分。
 - 进程可能在扫描期间退出，客户端跳过已退出的进程，不报错。
 
+### 8.8 主机监控
+
+`metrics` 和 `metrics_interval` 不在旧客户端的基线指令集合里。`hello.commands` 没有列出的那一项，服务端不下发。两条指令都不带 `revision`，未同步时也可以执行。
+
+**查询当前快照**
+
+```json
+{ "cmd": "metrics" }
+```
+
+`cmd_result.result` 是 7.12 节的 `data`，并多一个 `"type": "metrics"`。其余字段与 `metrics_report.data` 相同，不能省。
+
+服务端校验通过后用它替换该客户端的最新快照。
+
+**设置主动上报间隔**
+
+```json
+{ "cmd": "metrics_interval", "args": { "secs": 300 } }
+```
+
+| 参数 | 说明 |
+| ---- | ---- |
+| `secs` | 只能是 `0`、`300` 或 `3600`。其他值返回 `invalid_argument` |
+
+`0` 停止定时上报。改成非 0 只启动定时器，不立刻补发 `metrics_report`。成功时 `result` 为 `null`。服务端在收到成功的 `cmd_result` 之后才把间隔写入数据库。客户端离线时服务端只写数据库，下次 `welcome.metrics_interval_secs` 带上该值。在线但 `commands` 没有 `metrics_interval` 时，服务端不写数据库。
+
 ## 9. 安全约定
 
 - MAC 地址可以被伪造，管理员审批是唯一的访问控制。管理员批准前应核对 `hostname`、`client_ip`、`machine_id` 与预期一致。
@@ -1430,6 +1531,7 @@ NFLOG / 访问日志健康度，每次 `stats_report` 之后发送（`capabiliti
 - 服务端同样校验 `access_events` 中的 IP/MAC 格式、端口范围和 `kind` 取值。非法事件丢弃，其余照常保存。
 - 服务端校验 `samples_events`、`sessions_report`、`egress_summary` 和 `sampling_health` 的端口、IP/MAC 和非负计数。非法行丢弃，整批无法解析时丢弃该消息。`samples_events` 与 `sessions_report` 会将来源地址上报至服务端，保留策略与访问事件相同。
 - 服务端校验 `egress_events` 中 `dst` 的 IPv4 格式、`dport` 范围和 `kind` 取值。非法事件丢弃，其余照常保存。
+- 服务端校验 `metrics_report` 和 `cmd metrics` 的结果：字节数非负、`cpu.usage` 在 0 到 1、数组长度不超过 7.12 节的上限、文件系统类型和网卡字段合法。整份不合法则丢弃，不替换已保存的快照。`gpus` 为空数组表示没有可用的 NVIDIA 数据，不算失败。
 - 对外异常告警（`egress_events`）会把本机连接的外部目的地址上报至服务端，管理员应同样关注其隐私影响和保留策略。
 - 远程指令不能绕过本地安全约束：`protected_ports` 只能在本地修改，受保护端口不能设为 `deny`；网关 MAC 永远不能加入名单。策略指令里的 `force` 只能跳过 pgctl 中同样可以用 `--force` 跳过的确认。升级指令里的 `force` 只允许重新安装同一版本，不能跳过架构检查，也不能让不支持升级的进程执行升级。
 - 客户端校验服务端消息中的所有字段（端口范围、IP/MAC 格式、名单类型、字符串长度）。`comment` 最长 256 字节，单个端口的名单最多 10000 条，超出时返回 `invalid_argument`。

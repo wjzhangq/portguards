@@ -17,7 +17,7 @@ var clientUpdatable = map[string]bool{
 	"capabilities": true, "protected_ports": true, "remote_addr": true, "remark": true,
 	"self_service": true, "policy": true, "revision": true, "applied_revision": true, "acked_seq": true,
 	"sync_error": true, "alert": true, "last_seen_at": true, "has_policy": true, "offline_reason": true,
-	"commands": true,
+	"commands": true, "metrics_interval_secs": true,
 }
 
 // UpdateClient rewrites every mutable column of c.
@@ -110,7 +110,8 @@ func (s *Store) ListClients(ctx context.Context) ([]Client, error) {
 }
 
 // DeleteClient removes the client, its applications (cascade), stats history,
-// SSH events, sampled access events, outbound alerts, telemetry and port listen times.
+// SSH events, sampled access events, outbound alerts, telemetry, host metrics
+// and port listen times.
 func (s *Store) DeleteClient(ctx context.Context, id string) error {
 	for _, q := range []string{
 		`DELETE FROM stats WHERE client_id=?`,
@@ -127,6 +128,7 @@ func (s *Store) DeleteClient(ctx context.Context, id string) error {
 		`DELETE FROM client_topology WHERE client_id=?`,
 		`DELETE FROM port_listen WHERE client_id=?`,
 		`DELETE FROM port_listen_baseline WHERE client_id=?`,
+		`DELETE FROM host_metrics WHERE client_id=?`,
 	} {
 		if _, err := s.DB.ExecContext(ctx, q, id); err != nil {
 			return err

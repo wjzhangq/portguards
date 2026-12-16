@@ -8,7 +8,7 @@ import { errMsg } from './api'
 const route = useRoute()
 const router = useRouter()
 const showHeader = computed(() => !route.meta.public && session.me)
-const adminTabs = ['/admin/software', '/admin/alerts', '/admin/upgrades', '/admin/api-tokens', '/admin/users', '/admin/audit']
+const adminTabs = ['/admin/metrics', '/admin/software', '/admin/alerts', '/admin/upgrades', '/admin/api-tokens', '/admin/users', '/admin/audit']
 // Client detail pages highlight the client list item.
 const active = computed(() => {
   const p = route.path
@@ -34,6 +34,7 @@ async function doLogout() {
         <el-menu-item index="/">我的访问</el-menu-item>
         <template v-if="session.me?.is_admin">
           <el-menu-item index="/admin">客户端</el-menu-item>
+          <el-menu-item index="/admin/metrics">监控</el-menu-item>
           <el-menu-item index="/admin/software">安全软件</el-menu-item>
           <el-menu-item index="/admin/alerts">异常</el-menu-item>
           <el-menu-item index="/admin/upgrades">升级</el-menu-item>

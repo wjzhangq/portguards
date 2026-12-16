@@ -153,6 +153,14 @@ Content-Type: application/json
 - 地址簿增删改（`address_add` / `address_update` / `address_delete`）；
 - 登录、角色变更、Token 创建 / 查看 / 禁用 / 吊销。
 
+### 4.8 主机监控
+
+「监控」页列出已批准的客户端。每行显示 CPU 负载 1/5/15、内存占用、显存占用、磁盘占用、当日入站流量、当日出流量和采样时间。没有 NVIDIA 显卡或还没有快照时，对应格子为空。点一行可看完整快照：CPU 使用率、Swap、物理盘容量、各文件系统、磁盘读写速率、各网卡累计和速率、每块显卡的显存和功耗。
+
+汇报间隔按机器设置，只能是关闭（0）、5 分钟（300）或 1 小时（3600），默认关闭。关闭时客户端不主动上报；页面仍可对在线机器点「立即采集」。在线修改立刻下发 `metrics_interval`，成功后才保存；离线修改只保存，下次连接的 `welcome` 带上。旧客户端没有这两条指令时，间隔和采集都不可用。
+
+服务端每台只留最新一份快照。内存、磁盘、显存百分比按字节重算。采集规则见 `protocol.md` 7.12 节。
+
 ## 5. 普通用户功能（自助申请）
 
 ### 5.1 首页
@@ -243,6 +251,7 @@ Content-Type: application/json
 | `stats_report` | 写入统计历史表；其中的 `rule_hits` 更新自助申请的最近访问时间和到期时间 |
 | `event` | 采样可用性写入客户端状态；`apply_failed` 在客户端详情中告警显示；`shutdown` 标记为正常下线；`interfaces_changed` 更新网卡列表 |
 | `op` | 合并进服务端策略，写审计 |
+| `metrics_report` | 替换该客户端最新一份主机监控快照；不合法的整份丢弃 |
 
 ## 8. 协议扩展（需要客户端配合）
 
@@ -277,6 +286,10 @@ Content-Type: application/json
 
 - `last_hit` 为该规则最近一次放行新建连接的时间，RFC 3339 UTC。
 - 服务端用它更新自助申请的最近访问时间并续期（5.3 节）。
+
+### 8.3 主机监控
+
+`welcome.metrics_interval_secs` 以及 `metrics_report`、`metrics`、`metrics_interval` 见 `protocol.md` 7.12 与 8.8。间隔存在该客户端上，不在 `config.yaml`。管理页见 4.8 节。
 
 ## 9. REST API（只读）
 
@@ -351,6 +364,7 @@ egress_events:
 | `egress_events` | 对外异常告警：`client_id`、`seq`、`kind`（`ssh_brute_force` / `long_conn`）、`dst`、`dport`、`count`、`duration`、`at`、`received_at`。`seq` 在客户端重启后从 1 重新计数，不能用来去重。按 `egress_events.retention` 清理 |
 | `egress_overflow` | 每个客户端最近一个上报周期因本地告警日志已满被淘汰的告警数 |
 | `audit_logs` | `id`、`ts`、`actor`（itcode / `system` / `client:<client_ip>`）、`client_id`、`action`、`detail`（JSON）、`ok` |
+| `host_metrics` | 每台客户端最新一份主机监控快照：负载、内存、Swap、磁盘、网络、显存合计，以及文件系统、块设备、网卡、GPU 的 JSON |
 
 `clients` 表，一台客户端一行，策略直接存在这一行，不单独建表：
 
@@ -368,6 +382,7 @@ egress_events:
 | `applied_revision` | 客户端最近确认的修订号；与 `revision` 不同即「待同步」 |
 | `acked_seq` | 已记录的最大 `op` 序号 |
 | `created_at`、`last_seen_at` | 首次接入、最近在线时间 |
+| `metrics_interval_secs` | 主机监控主动上报间隔，`0` / `300` / `3600`，默认 `0` |
 
 ### 11.2 只放内存的数据
 
